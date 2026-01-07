@@ -14,12 +14,15 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
+import getRawBody from "raw-body";
+
 import {
   ArNSPurchaseIntent,
   DelegatedPaymentApproval,
   validArNSPurchaseIntents,
 } from "../database/dbTypes";
 import { BadRequest } from "../database/errors";
+import { KoaContext } from "../server";
 import { W, Winston } from "../types";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -126,4 +129,9 @@ export function toStripeMetadata({
     },
     { ...baseMetadata } as Record<string, string | number | null>
   );
+}
+
+export async function getRequestRawBody(ctx: KoaContext): Promise<Buffer> {
+  ctx.state.rawBody ??= await getRawBody(ctx.req);
+  return ctx.state.rawBody;
 }

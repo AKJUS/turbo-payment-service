@@ -48,6 +48,9 @@ export function randomCharString(length = arweaveTxIdStringLength): string {
 export const stubArweaveUserAddress: UserAddress =
   "1234567890123456789012345678901231234567890";
 
+export const stubArweaveUserAddress2: UserAddress =
+  "1234567890123456789012345678901231234567891";
+
 export const oneHourAgo = new Date(Date.now() - 1000 * 60 * 60).toISOString();
 export const oneHourFromNow = new Date(
   Date.now() + 1000 * 60 * 60
@@ -66,6 +69,7 @@ function stubTopUpQuoteInsert({
   quote_expiration_date = oneHourFromNow,
   payment_provider = "stripe",
   gift_message,
+  referer = "test referer",
 }: StubTopUpQuoteParams): TopUpQuoteDBInsert {
   return {
     top_up_quote_id,
@@ -78,6 +82,7 @@ function stubTopUpQuoteInsert({
     quote_expiration_date,
     payment_provider,
     gift_message,
+    referer,
   };
 }
 
@@ -199,7 +204,8 @@ function stubPaymentReceiptInsert(
   return {
     ...stubTopUpQuoteInsert(params),
     payment_receipt_id:
-      params.payment_receipt_id ?? "The Stubbiest Payment Receipt",
+      params.payment_receipt_id ??
+      "The Stubbiest Payment Receipt" + Math.random().toString(),
     quote_creation_date: oneHourAgo,
   };
 }
@@ -214,6 +220,8 @@ function stubPendingPaymentTxInsert({
   transaction_quantity = "100",
   transaction_id = "The Stubbiest Transaction" + Math.random(),
   token_type = "arweave",
+  transaction_sender_address = stubArweaveUserAddress,
+  usd_equivalent = 0,
 }: Partial<PendingPaymentTransactionDBResult>): PendingPaymentTransactionDBInsert {
   return {
     transaction_id,
@@ -223,6 +231,8 @@ function stubPendingPaymentTxInsert({
     destination_address_type,
     transaction_quantity,
     winston_credit_amount,
+    transaction_sender_address,
+    usd_equivalent,
   };
 }
 
@@ -260,6 +270,10 @@ export class DbTestHelper {
 
   public async insertStubUser(insertParams: StubUserParams): Promise<void> {
     return this.knex(tableNames.user).insert(stubUserInsert(insertParams));
+  }
+
+  public async deleteStubUser(user_address: UserAddress): Promise<void> {
+    return this.knex(tableNames.user).where({ user_address }).del();
   }
 
   public async insertStubTopUpQuote(

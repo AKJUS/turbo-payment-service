@@ -76,6 +76,7 @@ import {
   oneHourFromNow,
   randomCharString,
   stubArweaveUserAddress,
+  stubArweaveUserAddress2,
 } from "./dbTestHelper";
 import {
   chargeDisputeStub,
@@ -101,8 +102,11 @@ import {
   pricingService,
   stripe,
   testAddress,
+  testArweaveAddress,
   testArweaveWallet,
+  testEthereumAddress,
   testEthereumWallet,
+  x402Service,
 } from "./helpers/testHelpers";
 
 describe("Router tests", () => {
@@ -141,6 +145,7 @@ describe("Router tests", () => {
       stripe,
       emailProvider,
       gatewayMap,
+      x402Service,
     });
     await paymentDatabase["writer"]<SingleUseCodePaymentCatalogDBResult>(
       tableNames.singleUseCodePaymentAdjustmentCatalog
@@ -650,6 +655,26 @@ describe("Router tests", () => {
     expect(data).to.equal("Fiat Oracle Unavailable");
   });
 
+  it("GET /price/usd/:value returns 400 for bad checksum", async () => {
+    const invalidChecksumAddress = "0x1dB1187aDfa0E1d2f671eD64EBF86c295695FEe8"; // 42 chars (0x + 40) but invalid checksum
+    const { data, status, statusText } = await axios.get(
+      `/v1/price/usd/100?destinationAddress=${invalidChecksumAddress}`
+    );
+    expect(data).to.equal(`Invalid destinationAddress format`);
+    expect(status).to.equal(400);
+    expect(statusText).to.equal("Bad Request");
+  });
+
+  // success case when destinationAddress is evm address with ok checksum
+  it("GET /price/usd/:value with destinationAddress as eth address with valid checksum returns 200", async () => {
+    const { data, status, statusText } = await axios.get(
+      `/v1/price/usd/100?destinationAddress=${testEthereumAddress}`
+    );
+    expect(status).to.equal(200);
+    expect(statusText).to.equal("OK");
+    expect(data).to.have.property("winc");
+  });
+
   it("GET /balance returns 200 for correct signature", async () => {
     const { status, statusText, data } = await axios.get(`/v1/balance`, {
       headers: await signedRequestHeadersFromJwk(testArweaveWallet, "123"),
@@ -744,6 +769,94 @@ describe("Router tests", () => {
     expect(data).to.equal("Cloud Database Unavailable");
   });
 
+  describe("Balance routes with Ethereum address checksum normalization", () => {
+    const lowercaseEthAddress = testEthereumAddress.toLowerCase();
+    const uppercaseEthAddress = testEthereumAddress.toUpperCase();
+    const checksummedEthAddress = testEthereumAddress; // Already in checksum format
+    const nonEthTestAddress = "NonEthTestAddressForChecksumNormalization123"; // Dedicated address for this test suite
+    const routes = ["/v1/account/balance", "/v1/account/balance/arweave"];
+
+    before(async () => {
+      // Insert or update user with checksummed address once for this test suite
+      // Use upsert to handle cases where the user might already exist from previous test runs
+      await dbTestHelper.insertStubUser({
+        user_address: checksummedEthAddress,
+        user_address_type: "ethereum",
+        winston_credit_balance: "7500000",
+      });
+
+      // Insert dedicated non-Ethereum test address
+      await dbTestHelper.insertStubUser({
+        user_address: nonEthTestAddress,
+        user_address_type: "arweave",
+        winston_credit_balance: "9999999",
+      });
+    });
+
+    after(async () => {
+      // Clean up the test users
+      await dbTestHelper.deleteStubUser(checksummedEthAddress);
+      await dbTestHelper.deleteStubUser(nonEthTestAddress);
+    });
+
+    routes.forEach((route) => {
+      describe(`Route: ${route}`, () => {
+        it("should return 400 for Ethereum address with invalid checksum", async () => {
+          // Create an address with invalid mixed-case checksum
+          const invalidChecksumAddress =
+            "0x1dB1187aDfa0E1d2f671eD64EBF86c295695FEe8"; // Changed last char
+
+          const { status, statusText, data } = await axios.get(
+            `${route}?address=${invalidChecksumAddress}`
+          );
+
+          expect(status).to.equal(400);
+          expect(statusText).to.equal("Bad Request");
+          expect(data).to.include("Invalid address format");
+          expect(data).to.include("bad address checksum");
+        });
+
+        it("should not affect non-Ethereum addresses", async () => {
+          const { status, statusText, data } = await axios.get(
+            `${route}?address=${nonEthTestAddress}`
+          );
+
+          expect(status).to.equal(200);
+          expect(statusText).to.equal("OK");
+          // nonEthTestAddress should have the balance from the describe block's before hook
+          expect(data.winc).to.equal("9999999");
+        });
+
+        it("should handle all lowercase, uppercase, and checksum consistently", async () => {
+          // Test that all three formats return the exact same balance
+          const lowercaseResponse = await axios.get(
+            `${route}?address=${lowercaseEthAddress}`
+          );
+          const uppercaseResponse = await axios.get(
+            `${route}?address=${uppercaseEthAddress}`
+          );
+          const checksummedResponse = await axios.get(
+            `${route}?address=${checksummedEthAddress}`
+          );
+
+          expect(lowercaseResponse.status).to.equal(200);
+          expect(uppercaseResponse.status).to.equal(200);
+          expect(checksummedResponse.status).to.equal(200);
+
+          expect(lowercaseResponse.data.winc).to.equal("7500000");
+          expect(uppercaseResponse.data.winc).to.equal("7500000");
+          expect(checksummedResponse.data.winc).to.equal("7500000");
+
+          // All three should return the same balance
+          expect(lowercaseResponse.data).to.deep.equal(uppercaseResponse.data);
+          expect(lowercaseResponse.data).to.deep.equal(
+            checksummedResponse.data
+          );
+        });
+      });
+    });
+  });
+
   it("GET /top-up/checkout-session with an email in query params returns the correct response", async () => {
     const amount = 1000;
     const email = "test@example.inc";
@@ -836,6 +949,42 @@ describe("Router tests", () => {
     expect(quote_creation_date).to.be.a.string;
     expect(gift_message).to.equal("hello world");
 
+    checkoutStub.restore();
+  });
+
+  it("GET /top-up/checkout-session with a lowercase eth address returns correct checksummed address", async () => {
+    const checkoutStub = stub(stripe.checkout.sessions, "create").resolves(
+      stripeResponseStub({
+        ...checkoutSessionSuccessStub,
+        amount_total: 1000,
+      })
+    );
+
+    const { status, data } = await axios.get(
+      `/v1/top-up/checkout-session/${testEthereumAddress.toLocaleLowerCase()}/usd/1000?destinationAddressType=ethereum&giftMessage=hello%20world`
+    );
+    expect(status).to.equal(200);
+
+    const { topUpQuoteId, destinationAddress, destinationAddressType } =
+      data.topUpQuote;
+    expect(destinationAddress).to.equal(testEthereumAddress);
+    expect(destinationAddressType).to.equal("ethereum");
+
+    const dbResult = await paymentDatabase["writer"]<TopUpQuoteDBResult>(
+      tableNames.topUpQuote
+    )
+      .where({ top_up_quote_id: topUpQuoteId })
+      .first();
+
+    expect(dbResult).to.not.be.undefined;
+    const {
+      destination_address,
+      destination_address_type,
+      // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    } = dbResult!;
+
+    expect(destination_address).to.equal(testEthereumAddress);
+    expect(destination_address_type).to.equal("ethereum");
     checkoutStub.restore();
   });
 
@@ -2390,6 +2539,21 @@ describe("Router tests", () => {
       expect(data).to.equal("Cloud Database Unavailable");
     });
 
+    const usdEquivalents = {
+      arweave: 0.000702,
+      ario: 8,
+      "base-ario": 8,
+      solana: 17.341,
+      ed25519: 17.341,
+      ethereum: 0,
+      matic: 0,
+      "base-eth": 0,
+      pol: 0,
+      kyve: 2.336109,
+    };
+
+    const tokensWithoutFees = ["ario", "base-ario"];
+
     it(`POST /account/balance/${token} returns 200 for valid transaction that has confirmed status`, async () => {
       const testTxId = `a stub tx id unique to this ${token} post balance test`;
       const transactionSenderAddress =
@@ -2411,11 +2575,15 @@ describe("Router tests", () => {
         `/v1/account/balance/${token}`,
         {
           tx_id: testTxId,
-        }
+        },
+        { headers: { referer: "https://test-referer.com" } }
       );
 
-      const turboInfraFeeMagnitude =
-        token === "ario" ? 1 : token === "kyve" ? 0.5 : 0.766;
+      const turboInfraFeeMagnitude = tokensWithoutFees.includes(token)
+        ? 1
+        : token === "kyve"
+        ? 0.5
+        : 0.766;
       const ratio =
         expectedTokenPrices[tokenNameToCoinGeckoTokenName[token]].usd /
         expectedTokenPrices.arweave.usd;
@@ -2432,29 +2600,31 @@ describe("Router tests", () => {
       expect(statusText).to.equal("OK");
       expect(data).to.deep.equal({
         creditedTransaction: {
-          adjustments:
-            token === "ario"
-              ? []
-              : [
-                  {
-                    adjustmentAmount: infraFeeReducedWc.valueOf(),
-                    currencyType: token,
-                    description:
-                      "Inclusive usage fee on all payments to cover infrastructure costs and payment provider fees.",
-                    name:
-                      (token === "kyve" ? "Kyve " : "") +
-                      "Turbo Infrastructure Fee",
-                    operator: "multiply",
-                    operatorMagnitude: turboInfraFeeMagnitude,
-                  },
-                ],
+          adjustments: tokensWithoutFees.includes(token)
+            ? []
+            : [
+                {
+                  adjustmentAmount: infraFeeReducedWc.valueOf(),
+                  currencyType: token,
+                  description:
+                    "Inclusive usage fee on all payments to cover infrastructure costs and payment provider fees.",
+                  name:
+                    (token === "kyve" ? "Kyve " : "") +
+                    "Turbo Infrastructure Fee",
+                  operator: "multiply",
+                  operatorMagnitude: turboInfraFeeMagnitude,
+                },
+              ],
           blockHeight: 1,
           destinationAddress: transactionSenderAddress,
           destinationAddressType: token,
           transactionId: testTxId,
           transactionQuantity: tokenAmount,
           tokenType: token,
+          transactionSenderAddress,
           winstonCreditAmount: finalWc.valueOf(),
+          referer: "https://test-referer.com/",
+          usdEquivalent: usdEquivalents[token] ?? 100,
         },
         message: "Transaction credited",
       });
@@ -2483,8 +2653,11 @@ describe("Router tests", () => {
         }
       );
 
-      const turboInfraFeeMagnitude =
-        token === "ario" ? 1 : token === "kyve" ? 0.5 : 0.766;
+      const turboInfraFeeMagnitude = tokensWithoutFees.includes(token)
+        ? 1
+        : token === "kyve"
+        ? 0.5
+        : 0.766;
       const ratio =
         expectedTokenPrices[tokenNameToCoinGeckoTokenName[token]].usd /
         expectedTokenPrices.arweave.usd;
@@ -2501,26 +2674,28 @@ describe("Router tests", () => {
       expect(statusText).to.equal("Accepted");
       expect(data).to.deep.equal({
         pendingTransaction: {
-          adjustments:
-            token === "ario"
-              ? []
-              : [
-                  {
-                    adjustmentAmount: infraFeeReducedWc.valueOf(),
-                    currencyType: token,
-                    description:
-                      "Inclusive usage fee on all payments to cover infrastructure costs and payment provider fees.",
-                    name:
-                      (token === "kyve" ? "Kyve " : "") +
-                      "Turbo Infrastructure Fee",
-                    operator: "multiply",
-                    operatorMagnitude: turboInfraFeeMagnitude,
-                  },
-                ],
+          adjustments: tokensWithoutFees.includes(token)
+            ? []
+            : [
+                {
+                  adjustmentAmount: infraFeeReducedWc.valueOf(),
+                  currencyType: token,
+                  description:
+                    "Inclusive usage fee on all payments to cover infrastructure costs and payment provider fees.",
+                  name:
+                    (token === "kyve" ? "Kyve " : "") +
+                    "Turbo Infrastructure Fee",
+                  operator: "multiply",
+                  operatorMagnitude: turboInfraFeeMagnitude,
+                },
+              ],
           transactionId: testTxId,
           transactionQuantity: tokenAmount,
           tokenType: token,
           destinationAddress: transactionSenderAddress,
+          transactionSenderAddress,
+          usdEquivalent: usdEquivalents[token] ?? 100,
+
           destinationAddressType: token,
           winstonCreditAmount: finalWc.valueOf(),
         },
@@ -2545,6 +2720,204 @@ describe("Router tests", () => {
       expect(status).to.equal(404);
       expect(statusText).to.equal("Not Found");
       expect(data).to.equal("Transaction not found");
+    });
+
+    const testDestinationAddress = stubArweaveUserAddress2;
+    it(`POST /account/balance/${token} returns 200 for valid transaction that has confirmed status and is sent to a custom destination address`, async () => {
+      const testTxId = `a stub tx id unique to this ${token} signed request post balance test`;
+      const tokenAmount = "100000000";
+
+      stub(gatewayMap[token], "getTransaction").resolves({
+        transactionQuantity: BigNumber(tokenAmount),
+        transactionSenderAddress: testArweaveAddress,
+        transactionRecipientAddress: walletAddresses[token],
+        turboCreditDestinationAddress: testDestinationAddress,
+      });
+      stub(gatewayMap[token], "getTransactionStatus").resolves({
+        blockHeight: 1,
+        status: "confirmed",
+      });
+
+      const nonce = "nonce";
+      const payload = {
+        tx_id: testTxId,
+      };
+
+      const { status, statusText, data } = await axios.post(
+        `/v1/account/balance/${token}`,
+        payload,
+        {
+          headers: {
+            referer: "https://test-referer.com",
+            ...(await signedRequestHeadersFromJwk(
+              testArweaveWallet,
+              nonce,
+              JSON.stringify(payload)
+            )),
+          },
+        }
+      );
+
+      const turboInfraFeeMagnitude = tokensWithoutFees.includes(token)
+        ? 1
+        : token === "kyve"
+        ? 0.5
+        : 0.766;
+      const ratio =
+        expectedTokenPrices[tokenNameToCoinGeckoTokenName[token]].usd /
+        expectedTokenPrices.arweave.usd;
+      const wc = W(
+        baseAmountToTokenAmount(tokenAmount, token)
+          .times(ratio)
+          .shiftedBy(12)
+          .toFixed(0, BigNumber.ROUND_DOWN)
+      );
+      const finalWc = wc.times(turboInfraFeeMagnitude);
+      const infraFeeReducedWc = finalWc.minus(wc);
+
+      expect(status).to.equal(200);
+      expect(statusText).to.equal("OK");
+      expect(data).to.deep.equal({
+        creditedTransaction: {
+          adjustments: tokensWithoutFees.includes(token)
+            ? []
+            : [
+                {
+                  adjustmentAmount: infraFeeReducedWc.valueOf(),
+                  currencyType: token,
+                  description:
+                    "Inclusive usage fee on all payments to cover infrastructure costs and payment provider fees.",
+                  name:
+                    (token === "kyve" ? "Kyve " : "") +
+                    "Turbo Infrastructure Fee",
+                  operator: "multiply",
+                  operatorMagnitude: turboInfraFeeMagnitude,
+                },
+              ],
+          blockHeight: 1,
+          destinationAddress: testDestinationAddress,
+          destinationAddressType: "arweave",
+          transactionId: testTxId,
+          transactionQuantity: tokenAmount,
+          tokenType: token,
+          usdEquivalent: usdEquivalents[token] ?? 100,
+          transactionSenderAddress: testArweaveAddress,
+          winstonCreditAmount: finalWc.valueOf(),
+          referer: "https://test-referer.com/",
+        },
+        message: "Transaction credited",
+      });
+    });
+
+    const customTestEthAddress = "0x02f40b84CdDe657245049476E1E01DDffde6a21c";
+    const testEthLowerAddress = customTestEthAddress.toLowerCase();
+    it(`POST /account/balance/${token} when used with lowercased ETH address will succeed and can find credits on the checksum address`, async () => {
+      const testTxId = `a super stub tx id unique to this ${token} custom destination eth post balance test`;
+      const tokenAmount = "100000000";
+
+      stub(gatewayMap[token], "getTransaction").resolves({
+        transactionQuantity: BigNumber(tokenAmount),
+        transactionSenderAddress: testArweaveAddress,
+        transactionRecipientAddress: walletAddresses[token],
+        turboCreditDestinationAddress: testEthLowerAddress,
+      });
+      stub(gatewayMap[token], "getTransactionStatus").resolves({
+        blockHeight: 1,
+        status: "confirmed",
+      });
+
+      const nonce = "nonce";
+      const payload = {
+        tx_id: testTxId,
+      };
+
+      const { status, statusText, data } = await axios.post(
+        `/v1/account/balance/${token}`,
+        payload,
+        {
+          headers: {
+            referer: "https://test-referer.com",
+            ...(await signedRequestHeadersFromJwk(
+              testArweaveWallet,
+              nonce,
+              JSON.stringify(payload)
+            )),
+          },
+        }
+      );
+
+      const turboInfraFeeMagnitude = tokensWithoutFees.includes(token)
+        ? 1
+        : token === "kyve"
+        ? 0.5
+        : 0.766;
+      const ratio =
+        expectedTokenPrices[tokenNameToCoinGeckoTokenName[token]].usd /
+        expectedTokenPrices.arweave.usd;
+      const wc = W(
+        baseAmountToTokenAmount(tokenAmount, token)
+          .times(ratio)
+          .shiftedBy(12)
+          .toFixed(0, BigNumber.ROUND_DOWN)
+      );
+      const finalWc = wc.times(turboInfraFeeMagnitude);
+      const infraFeeReducedWc = finalWc.minus(wc);
+
+      expect(status).to.equal(200);
+      expect(statusText).to.equal("OK");
+      expect(data).to.deep.equal({
+        creditedTransaction: {
+          adjustments: tokensWithoutFees.includes(token)
+            ? []
+            : [
+                {
+                  adjustmentAmount: infraFeeReducedWc.valueOf(),
+                  currencyType: token,
+                  description:
+                    "Inclusive usage fee on all payments to cover infrastructure costs and payment provider fees.",
+                  name:
+                    (token === "kyve" ? "Kyve " : "") +
+                    "Turbo Infrastructure Fee",
+                  operator: "multiply",
+                  operatorMagnitude: turboInfraFeeMagnitude,
+                },
+              ],
+          blockHeight: 1,
+          destinationAddress: customTestEthAddress,
+          destinationAddressType: "ethereum",
+          transactionId: testTxId,
+          transactionQuantity: tokenAmount,
+          tokenType: token,
+          transactionSenderAddress: testArweaveAddress,
+          usdEquivalent: usdEquivalents[token] ?? 100,
+          winstonCreditAmount: finalWc.valueOf(),
+          referer: "https://test-referer.com/",
+        },
+        message: "Transaction credited",
+      });
+
+      // Now check that the credited transaction is stored with the checksum address
+      const creditedTx = await dbTestHelper.db["reader"](
+        tableNames.creditedPaymentTransaction
+      )
+        .where({
+          transaction_id: testTxId,
+          destination_address: customTestEthAddress,
+        })
+        .first();
+
+      expect(creditedTx).to.exist;
+      expect(creditedTx?.destination_address).to.equal(customTestEthAddress);
+
+      const { status: balanceStatus } = await axios.get(
+        `/v1/account/balance/${token}?address=${testEthLowerAddress}`
+      );
+      expect(balanceStatus).to.equal(200);
+
+      const { status: lowerBalanceStatus } = await axios.get(
+        `/v1/account/balance/${token}?address=${customTestEthAddress}`
+      );
+      expect(lowerBalanceStatus).to.equal(200);
     });
   }
 
@@ -2593,6 +2966,7 @@ describe("Router tests", () => {
       transaction_quantity: "1",
       winston_credit_amount: "0",
       block_height: 1,
+      transaction_sender_address: "some sender address",
     });
 
     const { status, statusText, data } = await axios.post(
@@ -2615,6 +2989,8 @@ describe("Router tests", () => {
       transactionId: txId,
       transactionQuantity: "1",
       tokenType: "arweave",
+      transactionSenderAddress: "some sender address",
+      usdEquivalent: "0.000000",
       winstonCreditAmount: "0",
     });
   });
@@ -2632,6 +3008,7 @@ describe("Router tests", () => {
       token_type: "arweave",
       transaction_quantity: "1",
       winston_credit_amount: "0",
+      transaction_sender_address: "some sender address",
     });
 
     const { status, statusText, data } = await axios.post(
@@ -2653,6 +3030,8 @@ describe("Router tests", () => {
       transactionId: txId,
       transactionQuantity: "1",
       tokenType: "arweave",
+      transactionSenderAddress: "some sender address",
+      usdEquivalent: "0.000000",
       winstonCreditAmount: "0",
     });
   });
@@ -3432,6 +3811,439 @@ describe("Router tests", () => {
       expect(nonce).to.be.a("string");
       expect(nonce.length).to.equal(36);
       expect(paymentAmount).to.equal(8355);
+    });
+
+    it("should get 400 bad request with a lowercased eth address when the checksummed address has used the promo code", async () => {
+      // Insert a payment adjustment for PROMO CODE of the checksummed version of the test address
+      await dbTestHelper.insertStubPaymentAdjustment({
+        catalog_id: routerTestPromoCodeCatalogId,
+        user_address: testEthereumAddress,
+      });
+      await dbTestHelper.insertStubPaymentReceipt({
+        destination_address: testEthereumAddress,
+      });
+
+      // Now try to use the promo code with the lowercased version of the address
+      const { status, statusText, data } = await axios.get(
+        `/v1/arns/quote/payment-intent/${testEthereumAddress.toLowerCase()}/usd/Buy-Name/testName?type=permabuy&processId=stubProcessId&promoCode=${routerTestPromoCode}`
+      );
+
+      // We expect to fail because the promo code has already been used by this user
+      expect(status).to.equal(400);
+      expect(statusText).to.equal("Bad Request");
+      expect(data).to.equal(
+        "The user '0x1dB1187aDfa0E1d2f671eD64EBF86c295695FEe9' is ineligible for the promo code 'routerTestPromoCode'"
+      );
+    });
+  });
+
+  describe("GET /x402/top-up", () => {
+    it("GET /x402/top-up returns 400 when type query param is missing", async () => {
+      const { status, statusText, data } = await axios.get(
+        `/x402/top-up?qty=1000`
+      );
+
+      expect(status).to.equal(400);
+      expect(statusText).to.equal("Bad Request");
+      expect(data).to.deep.equal({
+        error: "Missing required query parameters",
+        usage: "Use ?type=bytes&qty=<number> or ?type=credits&qty=<number>",
+      });
+    });
+
+    it("POST /x402/top-up returns 400 when qty query param is missing", async () => {
+      const { status, statusText, data } = await axios.get(
+        `/x402/top-up?type=bytes`
+      );
+
+      expect(status).to.equal(400);
+      expect(statusText).to.equal("Bad Request");
+      expect(data).to.deep.equal({
+        error: "Missing required query parameters",
+        usage: "Use ?type=bytes&qty=<number> or ?type=credits&qty=<number>",
+      });
+    });
+
+    it("POST /x402/top-up returns 400 when type is invalid", async () => {
+      const { status, statusText, data } = await axios.get(
+        `/x402/top-up?type=invalid&qty=1000`
+      );
+
+      expect(status).to.equal(400);
+      expect(statusText).to.equal("Bad Request");
+      expect(data).to.deep.equal({
+        error: "Invalid type parameter",
+        usage: "Type must be 'bytes' or 'credits'",
+      });
+    });
+
+    it("POST /x402/top-up returns 400 when qty is not a positive number", async () => {
+      const { status, statusText, data } = await axios.get(
+        `/x402/top-up?type=bytes&qty=-100`
+      );
+
+      expect(status).to.equal(400);
+      expect(statusText).to.equal("Bad Request");
+      expect(data).to.deep.equal({
+        error: "Invalid qty parameter. Must be a positive number.",
+      });
+    });
+
+    it("POST /x402/top-up returns 400 when qty is too large", async () => {
+      const { status, statusText, data } = await axios.get(
+        `/x402/top-up?type=bytes&qty=9007199254740992` // Number.MAX_SAFE_INTEGER + 1
+      );
+
+      expect(status).to.equal(400);
+      expect(statusText).to.equal("Bad Request");
+      expect(data).to.deep.equal({
+        error: "Quantity too large",
+      });
+    });
+
+    it("POST /x402/top-up returns 402 with payment requirements for valid request without X-PAYMENT header", async () => {
+      // Mock pricing service methods for predictable test results
+      const getWCStub = stub(pricingService, "getWCForBytes").resolves({
+        finalPrice: new FinalPrice(W("10000000000000")), // 10 AR = 10e12 winston for 1024 bytes
+        networkPrice: new NetworkPrice(W("10000000000000")),
+        deprecatedChunkBasedNetworkPrice: new NetworkPrice(W("10000000000000")),
+        adjustments: [],
+      });
+      const getFiatStub = stub(pricingService, "getFiatPriceForOneAR").resolves(
+        10
+      ); // $10 per AR
+
+      const { status, data } = await axios.get(
+        `/x402/top-up?type=bytes&qty=1024`
+      );
+
+      expect(status).to.equal(402);
+      expect(data).to.deep.equal({
+        error: "X-PAYMENT header required",
+        x402Version: 1,
+        accepts: [
+          {
+            asset: "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+            description: "Purchase 10 credits",
+            extra: {
+              name: "USDC",
+              version: "2",
+            },
+            maxAmountRequired: "100000000",
+            maxTimeoutSeconds: 300,
+            mimeType: "application/json",
+            network: "base-sepolia",
+            payTo: "0xTestX402WalletAddress",
+            resource: "http://localhost:3000/x402/top-up",
+            scheme: "exact",
+          },
+        ],
+      });
+
+      // Clean up stubs
+      getWCStub.restore();
+      getFiatStub.restore();
+    });
+
+    it("POST /x402/top-up with valid X-PAYMENT header and promo code charges discounted amount", async () => {
+      const payerAddress = "0x1234567890123456789012345678901234567890";
+
+      // Create a valid X-PAYMENT header payload
+      const paymentPayload = {
+        x402Version: 1,
+        scheme: "exact",
+        network: "base-sepolia",
+        payload: {
+          authorization: {
+            from: payerAddress,
+            signature: "0xfakesignature",
+          },
+        },
+      };
+      const x402Header = Buffer.from(JSON.stringify(paymentPayload)).toString(
+        "base64"
+      );
+
+      // Mock pricing service methods for initial byte-based price calculation
+      // This gives us 1 AR (1e12 winston) for 1024 bytes at $10/AR = $10 USD
+      const getWCStub = stub(pricingService, "getWCForBytes").resolves({
+        finalPrice: new FinalPrice(W("1000000000000")), // 1 AR = 1e12 winston
+        networkPrice: new NetworkPrice(W("1000000000000")),
+        deprecatedChunkBasedNetworkPrice: new NetworkPrice(W("1000000000000")),
+        adjustments: [],
+      });
+      const getFiatStub = stub(pricingService, "getFiatPriceForOneAR").resolves(
+        10
+      ); // $10 per AR
+
+      // Mock x402Service to verify and settle payment
+      // With promo code, the discounted amount is $8 USDC (20% off of $10)
+      const verifyStub = stub(x402Service, "verifyPayment").resolves({
+        isValid: true,
+        payerAddress,
+        usdcAmount: "8000000", // $8 USDC (6 decimals) - discounted from $10
+      });
+      const settleStub = stub(x402Service, "settlePayment").resolves({
+        success: true,
+        transaction: "0xfaketxhash",
+        network: "base-sepolia",
+      });
+
+      // Mock database methods
+      const createTxStub = stub(
+        paymentDatabase,
+        "createNewX402CreditedTransaction"
+      ).resolves();
+      const getBalanceStub = stub(paymentDatabase, "getBalance").resolves({
+        winc: W("2000000000000"), // 2 AR worth of credits
+        controlledWinc: W("2000000000000"),
+        effectiveBalance: W("2000000000000"),
+        givenApprovals: [],
+        receivedApprovals: [],
+      });
+
+      const { status, data } = await axios.get(
+        `/x402/top-up?type=bytes&qty=1024&promoCodes=${routerTestPromoCode}`,
+        {
+          headers: {
+            "X-Payment": x402Header,
+          },
+        }
+      );
+
+      expect(status).to.equal(200);
+      expect(data.transaction).to.equal("0xfaketxhash");
+      expect(data.network).to.equal("base-sepolia");
+      expect(data.payerAddress).to.equal(payerAddress);
+
+      // Verify createNewX402CreditedTransaction was called with adjusted credits
+      expect(createTxStub.calledOnce).to.be.true;
+      const createTxCall = createTxStub.getCall(0).args[0];
+      expect(createTxCall.destinationAddress).to.equal(payerAddress);
+      expect(createTxCall.transactionId).to.equal("0xfaketxhash");
+
+      // The promo code applies a 20% discount (multiply by 0.8 on payment amount).
+      // User pays $8 USDC (discounted from $10) but gets the full requested winc.
+      // The winc is the originally requested amount from getWCForBytes: 1000000000000
+      expect(data.winc).to.equal("1000000000000");
+      expect(data.newBalance).to.equal("2000000000000");
+      expect(data.usdcAmount).to.equal("8000000"); // $8 USDC charged (discounted)
+
+      // Verify adjustments include the promo code (only exclusive adjustments are returned)
+      expect(data.adjustments).to.exist;
+      expect(data.adjustments.length).to.equal(1);
+      const promoAdjustment = data.adjustments[0];
+      expect(promoAdjustment.promoCode).to.equal(routerTestPromoCode);
+      expect(promoAdjustment.name).to.equal("Router Test Promo Code");
+      expect(promoAdjustment.operator).to.equal("multiply");
+      expect(promoAdjustment.operatorMagnitude).to.equal(0.8);
+      expect(promoAdjustment.adjustmentAmount).to.equal(-200); // 20% of 1000 cents
+      expect(promoAdjustment.currencyType).to.equal("base-usdc");
+
+      // Clean up stubs
+      getWCStub.restore();
+      getFiatStub.restore();
+      verifyStub.restore();
+      settleStub.restore();
+      createTxStub.restore();
+      getBalanceStub.restore();
+    });
+
+    it("POST /x402/top-up with invalid promo code returns 402 with error", async () => {
+      const payerAddress = "0x1234567890123456789012345678901234567890";
+
+      // Create a valid X-PAYMENT header payload
+      const paymentPayload = {
+        x402Version: 1,
+        scheme: "exact",
+        network: "base-sepolia",
+        payload: {
+          authorization: {
+            from: payerAddress,
+            signature: "0xfakesignature",
+          },
+        },
+      };
+      const x402Header = Buffer.from(JSON.stringify(paymentPayload)).toString(
+        "base64"
+      );
+
+      // Mock pricing service methods
+      const getWCStub = stub(pricingService, "getWCForBytes").resolves({
+        finalPrice: new FinalPrice(W("1000000000000")),
+        networkPrice: new NetworkPrice(W("1000000000000")),
+        deprecatedChunkBasedNetworkPrice: new NetworkPrice(W("1000000000000")),
+        adjustments: [],
+      });
+      const getFiatStub = stub(pricingService, "getFiatPriceForOneAR").resolves(
+        10
+      );
+
+      const { status, data } = await axios.get(
+        `/x402/top-up?type=bytes&qty=1024&promoCodes=invalidPromoCode123`,
+        {
+          headers: {
+            "X-Payment": x402Header,
+          },
+        }
+      );
+
+      expect(status).to.equal(402);
+      expect(data.error).to.equal(
+        "No promo code found with code 'invalidPromoCode123'"
+      );
+      expect(data.payer).to.equal(payerAddress);
+
+      // Clean up stubs
+      getWCStub.restore();
+      getFiatStub.restore();
+    });
+
+    it("POST /x402/top-up with promo code already used by payer returns 402 with error", async () => {
+      // Use a unique address for this test
+      const payerAddress = "0xPromoCodeAlreadyUsedTestAddress12345678";
+
+      // Insert payment receipt and adjustment showing this user already used the promo code
+      await dbTestHelper.insertStubPaymentReceipt({
+        payment_receipt_id: "x402-promo-already-used-receipt",
+        top_up_quote_id: "x402-promo-already-used-quote",
+        destination_address: payerAddress,
+      });
+      await dbTestHelper.insertStubPaymentAdjustment({
+        catalog_id: routerTestPromoCodeCatalogId,
+        top_up_quote_id: "x402-promo-already-used-quote",
+        user_address: payerAddress,
+      });
+
+      // Create a valid X-PAYMENT header payload
+      const paymentPayload = {
+        x402Version: 1,
+        scheme: "exact",
+        network: "base-sepolia",
+        payload: {
+          authorization: {
+            from: payerAddress,
+            signature: "0xfakesignature",
+          },
+        },
+      };
+      const x402Header = Buffer.from(JSON.stringify(paymentPayload)).toString(
+        "base64"
+      );
+
+      // Mock pricing service methods
+      const getWCStub = stub(pricingService, "getWCForBytes").resolves({
+        finalPrice: new FinalPrice(W("1000000000000")),
+        networkPrice: new NetworkPrice(W("1000000000000")),
+        deprecatedChunkBasedNetworkPrice: new NetworkPrice(W("1000000000000")),
+        adjustments: [],
+      });
+      const getFiatStub = stub(pricingService, "getFiatPriceForOneAR").resolves(
+        10
+      );
+
+      const { status, data } = await axios.get(
+        `/x402/top-up?type=bytes&qty=1024&promoCodes=${routerTestPromoCode}`,
+        {
+          headers: {
+            "X-Payment": x402Header,
+          },
+        }
+      );
+
+      expect(status).to.equal(402);
+      expect(data.error).to.equal(
+        `The user '${payerAddress}' is ineligible for the promo code '${routerTestPromoCode}'`
+      );
+      expect(data.payer).to.equal(payerAddress);
+
+      // Clean up stubs
+      getWCStub.restore();
+      getFiatStub.restore();
+    });
+
+    it("POST /x402/top-up with promo code cannot be reused after successful payment", async () => {
+      // Use a unique address for this test to avoid conflicts with other tests
+      const payerAddress = "0xPromoCodeReusePreventionTest1234567890";
+
+      // Create a valid X-PAYMENT header payload
+      const paymentPayload = {
+        x402Version: 1,
+        scheme: "exact",
+        network: "base-sepolia",
+        payload: {
+          authorization: {
+            from: payerAddress,
+            signature: "0xfakesignature",
+          },
+        },
+      };
+      const x402Header = Buffer.from(JSON.stringify(paymentPayload)).toString(
+        "base64"
+      );
+
+      // Mock pricing service methods for initial byte-based price calculation
+      const getWCStub = stub(pricingService, "getWCForBytes").resolves({
+        finalPrice: new FinalPrice(W("1000000000000")),
+        networkPrice: new NetworkPrice(W("1000000000000")),
+        deprecatedChunkBasedNetworkPrice: new NetworkPrice(W("1000000000000")),
+        adjustments: [],
+      });
+      const getFiatStub = stub(pricingService, "getFiatPriceForOneAR").resolves(
+        10
+      );
+
+      // Mock x402Service to verify and settle payment
+      const verifyStub = stub(x402Service, "verifyPayment").resolves({
+        isValid: true,
+        payerAddress,
+        usdcAmount: "8000000",
+      });
+      const settleStub = stub(x402Service, "settlePayment").resolves({
+        success: true,
+        transaction: "0xfaketxhash-promo-reuse-test",
+        network: "base-sepolia",
+      });
+
+      // Do NOT stub createNewX402CreditedTransaction - we want the actual database records
+      // to be created so we can verify promo code reuse prevention works
+
+      // First request - should succeed and record promo code usage
+      const firstResponse = await axios.get(
+        `/x402/top-up?type=bytes&qty=1024&promoCodes=${routerTestPromoCode}`,
+        {
+          headers: {
+            "X-Payment": x402Header,
+          },
+        }
+      );
+
+      expect(firstResponse.status).to.equal(200);
+      expect(firstResponse.data.transaction).to.equal(
+        "0xfaketxhash-promo-reuse-test"
+      );
+
+      // Second request with same promo code - should fail with 402
+      const secondResponse = await axios.get(
+        `/x402/top-up?type=bytes&qty=1024&promoCodes=${routerTestPromoCode}`,
+        {
+          headers: {
+            "X-Payment": x402Header,
+          },
+        }
+      );
+
+      expect(secondResponse.status).to.equal(402);
+      expect(secondResponse.data.error).to.equal(
+        `The user '${payerAddress}' is ineligible for the promo code '${routerTestPromoCode}'`
+      );
+      expect(secondResponse.data.payer).to.equal(payerAddress);
+
+      // Clean up stubs
+      getWCStub.restore();
+      getFiatStub.restore();
+      verifyStub.restore();
+      settleStub.restore();
     });
   });
 });

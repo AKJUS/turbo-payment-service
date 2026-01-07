@@ -54,6 +54,7 @@ export const columnNames = {
   userCreationDate: "user_creation_date",
   winstonCreditBalance: "winston_credit_balance",
   promotionalInfo: "promotional_info",
+  walletLabels: "wallet_labels",
 
   // Top up quote
   topUpQuoteId: "top_up_quote_id",
@@ -67,6 +68,7 @@ export const columnNames = {
   quoteCreationDate: "quote_creation_date",
   paymentProvider: "payment_provider",
   giftMessage: "gift_message", // Optional gift message, ignored in non-gift top-ups for now
+  referer: "referer",
 
   // Failed top up quote
   failedReason: "failed_reason",
@@ -144,6 +146,8 @@ export const columnNames = {
   blockHeight: "block_height",
   createdDate: "created_date",
   transactionQuantity: "transaction_quantity",
+  transactionSenderAddress: "transaction_sender_address",
+  usdEquivalent: "usd_equivalent",
 
   // Failed Payment Transaction
   failedDate: "failed_date",

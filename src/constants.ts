@@ -14,6 +14,7 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
+import { TokenType } from "./types";
 import { ByteCount } from "./types/byteCount";
 import { SupportedFiatPaymentCurrencyType } from "./types/supportedCurrencies";
 
@@ -344,20 +345,39 @@ export const defaultArNSCheckoutCancelUrl = "https://arns.app";
 /** gifting on top up via email depends on GIFTING_ENABLED="true" env var */
 export const isGiftingEnabled = process.env.GIFTING_ENABLED === "true";
 
-export const gatewayUrls = {
+/** testnet defaults */
+const etherumGatewayUrl = new URL(
+  process.env.ETHEREUM_GATEWAY || "https://eth-sepolia.public.blastapi.io"
+);
+const polygonGatewayUrl = new URL(
+  process.env.MATIC_GATEWAY || "https://rpc-amoy.polygon.technology"
+);
+const baseGatewayUrl = new URL(
+  process.env.BASE_ETH_GATEWAY || "https://sepolia.base.org"
+);
+const solanaGatewayUrl = new URL(
+  process.env.SOLANA_GATEWAY || "https://api.devnet.solana.com/"
+);
+
+// No testnet contract for base AR.IO, use mainnet by default
+const baseArioGatewayUrl = new URL(
+  process.env.BASE_ARIO_GATEWAY || "https://mainnet.base.org"
+);
+
+export const gatewayUrls: Record<TokenType, URL> = {
   arweave: new URL(process.env.ARWEAVE_GATEWAY || "https://arweave.net:443"),
-  ethereum: new URL(
-    process.env.ETHEREUM_GATEWAY || "https://cloudflare-eth.com/"
-  ),
-  matic: new URL(process.env.MATIC_GATEWAY || "https://polygon-rpc.com/"),
-  pol: new URL(process.env.MATIC_GATEWAY || "https://polygon-rpc.com/"),
-  solana: new URL(
-    process.env.SOLANA_GATEWAY || "https://api.mainnet-beta.solana.com/"
-  ),
+  ario: new URL(process.env.ARIO_CU_URL || "https://cu.ardrive.io"), // AR.IO uses a CU
+  ethereum: etherumGatewayUrl,
+  matic: polygonGatewayUrl,
+  pol: polygonGatewayUrl,
+  solana: solanaGatewayUrl,
+  ed25519: solanaGatewayUrl,
   kyve: new URL(process.env.KYVE_GATEWAY || "https://api.kyve.network/"),
-  "base-eth": new URL(
-    process.env.BASE_ETH_GATEWAY || "https://mainnet.base.org"
-  ),
+  "base-eth": baseGatewayUrl,
+  "base-usdc": baseGatewayUrl,
+  "base-ario": baseArioGatewayUrl,
+  usdc: etherumGatewayUrl,
+  "polygon-usdc": polygonGatewayUrl,
 };
 
 const thirtyMinutesMs = 1000 * 60 * 30;

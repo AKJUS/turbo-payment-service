@@ -33,6 +33,8 @@ const wincSubsidizedPercentageParamName =
 const mandrillApiKeySecretName = "mandrill-api-key";
 const slackOathTokenParamName = "slack-oauth-token";
 const arioSigningJWKParamName = "ario-signing-jwk";
+const cdpApiKeyParamName = "cdp-api-key";
+const cdpSecretKeyParamName = "cdp-secret-key";
 
 export async function loadSecretsToEnv() {
   try {
@@ -101,5 +103,10 @@ export async function loadSecretsToEnv() {
 
   process.env.SLACK_OAUTH_TOKEN ??= await getSSMParameterCommand(
     slackOathTokenParamName
+  );
+
+  process.env.CDP_API_KEY ??= await getSSMParameterCommand(cdpApiKeyParamName);
+  process.env.CDP_API_SECRET ??= await getSSMParameterCommand(
+    cdpSecretKeyParamName
   );
 }

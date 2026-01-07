@@ -102,9 +102,7 @@ export class MetricRegistry {
     this.registry.registerMetric(
       MetricRegistry.arnsPurchaseQuoteSuccessCounter
     );
-    this.registry.registerMetric(
-      MetricRegistry. arnsPurchaseQuoteFailedCounter
-    );
+    this.registry.registerMetric(MetricRegistry.arnsPurchaseQuoteFailedCounter);
     this.registry.registerMetric(MetricRegistry.arnsPurchaseQuoteFailedCounter);
     this.registry.registerMetric(MetricRegistry.topUpsCounter);
     this.registry.registerMetric(MetricRegistry.uncaughtExceptionCounter);

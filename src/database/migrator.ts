@@ -768,3 +768,147 @@ export class KyveFeeMigrator extends Migrator {
     });
   }
 }
+
+export class RefererMigrator extends Migrator {
+  constructor(private readonly knex: Knex) {
+    super();
+  }
+
+  private tablesToAddReferer = [
+    // Fiat payments
+    tableNames.topUpQuote,
+    tableNames.paymentReceipt,
+    tableNames.failedTopUpQuote,
+    tableNames.chargebackReceipt,
+    // Crypto payments
+    tableNames.pendingPaymentTransaction,
+    tableNames.creditedPaymentTransaction,
+    tableNames.failedPaymentTransaction,
+    // ArNS purchases (Fiat / Credits)
+    tableNames.arNSPurchaseQuote,
+    tableNames.arNSPurchaseReceipt,
+    tableNames.failedArNSPurchase,
+  ];
+
+  public migrate() {
+    return this.operate({
+      name: "migrate to add referer column",
+      operation: async () => {
+        await Promise.all(
+          this.tablesToAddReferer.map((table) =>
+            this.knex.schema.alterTable(table, (table) => {
+              table.string(columnNames.referer).nullable();
+            })
+          )
+        );
+
+        await this.knex.schema.alterTable(tableNames.user, (table) => {
+          table.string(columnNames.walletLabels).nullable();
+        });
+      },
+    });
+  }
+  public rollback(): Promise<void> {
+    return this.operate({
+      name: "rollback from add referer column",
+      operation: async () => {
+        await Promise.all(
+          this.tablesToAddReferer.map((table) =>
+            this.knex.schema.alterTable(table, (table) => {
+              table.dropColumn(columnNames.referer);
+            })
+          )
+        );
+        await this.knex.schema.alterTable(tableNames.user, (table) => {
+          table.dropColumn(columnNames.walletLabels);
+        });
+      },
+    });
+  }
+}
+
+export class AddTransactionSenderAddressPaymentTxMigrator extends Migrator {
+  constructor(private readonly knex: Knex) {
+    super();
+  }
+
+  private tablesToAddTransactionSenderAddress = [
+    tableNames.pendingPaymentTransaction,
+    tableNames.creditedPaymentTransaction,
+    tableNames.failedPaymentTransaction,
+  ];
+  public migrate() {
+    return this.operate({
+      name: "migrate to add transaction sender address to pending tx",
+      operation: async () => {
+        await Promise.all(
+          this.tablesToAddTransactionSenderAddress.map((table) =>
+            this.knex.schema.alterTable(table, (table) => {
+              table
+                .string(columnNames.transactionSenderAddress)
+                .notNullable()
+                .defaultTo("");
+            })
+          )
+        );
+      },
+    });
+  }
+  public rollback(): Promise<void> {
+    return this.operate({
+      name: "rollback from add transaction sender address to pending tx",
+      operation: async () => {
+        await Promise.all(
+          this.tablesToAddTransactionSenderAddress.map((table) =>
+            this.knex.schema.alterTable(table, (table) => {
+              table.dropColumn(columnNames.transactionSenderAddress);
+            })
+          )
+        );
+      },
+    });
+  }
+}
+
+export class AddUsdEquivalentToCryptoPaymentsMigrator extends Migrator {
+  constructor(private readonly knex: Knex) {
+    super();
+  }
+
+  private tablesToAddUsdEquivalent = [
+    tableNames.creditedPaymentTransaction,
+    tableNames.pendingPaymentTransaction,
+    tableNames.failedPaymentTransaction,
+  ];
+  public migrate() {
+    return this.operate({
+      name: "migrate to add usd equivalent to payment transactions",
+      operation: async () => {
+        await Promise.all(
+          this.tablesToAddUsdEquivalent.map((table) =>
+            this.knex.schema.alterTable(table, (table) => {
+              table
+                .decimal(columnNames.usdEquivalent, 24, 6)
+                .notNullable()
+                .defaultTo(0);
+            })
+          )
+        );
+      },
+    });
+  }
+  public rollback(): Promise<void> {
+    return this.operate({
+      name: "rollback from add usd equivalent to payment transactions",
+      operation: async () => {
+        await Promise.all(
+          this.tablesToAddUsdEquivalent.map((table) =>
+            this.knex.schema.alterTable(table, (table) => {
+              table.dropColumn(columnNames.usdEquivalent);
+            })
+          )
+        );
+      },
+    });
+  }
+}

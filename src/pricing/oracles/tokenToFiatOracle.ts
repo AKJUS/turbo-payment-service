@@ -19,7 +19,7 @@ import {
   ReadThroughPromiseCache,
 } from "@ardrive/ardrive-promise-cache";
 
-import { createAxiosInstance } from "../../axiosClient";
+import { createRetryHttpClient } from "../../httpClient";
 import logger from "../../logger";
 import { TokenType, supportedPaymentTokens } from "../../types";
 import {
@@ -32,9 +32,10 @@ const coinGeckoTokenNames = [
   "ethereum",
   "solana",
   "kyve-network",
-  "matic-network",
+  "polygon-ecosystem-token",
   "l2-standard-bridged-weth-base",
   "ar-io-network",
+  "usd-coin",
 ] as const;
 
 type CoinGeckoTokenName = (typeof coinGeckoTokenNames)[number];
@@ -47,14 +48,18 @@ export const tokenNameToCoinGeckoTokenName: Record<
   ethereum: "ethereum",
   solana: "solana",
   ed25519: "solana",
-  pol: "matic-network",
+  pol: "polygon-ecosystem-token",
   kyve: "kyve-network",
-  matic: "matic-network",
+  matic: "polygon-ecosystem-token",
   "base-eth": "l2-standard-bridged-weth-base",
   ario: "ar-io-network",
+  usdc: "usd-coin",
+  "base-ario": "ar-io-network",
+  "base-usdc": "usd-coin",
+  "polygon-usdc": "usd-coin",
 };
 
-type CoinGeckoResponse = Record<
+export type CoinGeckoResponse = Record<
   CoinGeckoTokenName,
   Record<SupportedFiatPaymentCurrencyType, number>
 >;
@@ -77,7 +82,7 @@ export interface TokenToFiatOracle {
 }
 
 export class CoingeckoTokenToFiatOracle implements TokenToFiatOracle {
-  constructor(private readonly axiosInstance = createAxiosInstance({})) {}
+  constructor(private readonly httpClient = createRetryHttpClient({})) {}
 
   public async getFiatPricesForOneToken(): Promise<CoinGeckoResponse> {
     const currencyTypesString = supportedFiatPaymentCurrencyTypes
@@ -92,7 +97,7 @@ export class CoingeckoTokenToFiatOracle implements TokenToFiatOracle {
     const url = `${coinGeckoUrl}simple/price?ids=${tokenTypesString}&vs_currencies=${currencyTypesString}`;
     try {
       logger.debug(`Getting AR prices from Coingecko`, { url });
-      const { data } = await this.axiosInstance.get<CoinGeckoResponse>(url);
+      const { data } = await this.httpClient.get<CoinGeckoResponse>(url);
 
       const coinGeckoResponse = data;
 

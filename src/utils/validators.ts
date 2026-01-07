@@ -49,6 +49,7 @@ import {
   isValidUserAddress,
 } from "./base64";
 import { formatRawIntent } from "./common";
+import { normalizeEthereumAddress } from "./normalizeEthereumAddress";
 
 /** Returns true if these given query parameters are strings */
 export function validateQueryParameters(
@@ -122,7 +123,7 @@ export function validateByteCount(
 export function validateWinstonCreditAmount(
   ctx: KoaContext,
   stringWinstonCreditAmount: string
-): Winston | false {
+): Winston | undefined {
   try {
     return new Winston(+stringWinstonCreditAmount);
   } catch (error) {
@@ -133,14 +134,14 @@ export function validateWinstonCreditAmount(
       ...ctx.query,
       error,
     });
-    return false;
+    return undefined;
   }
 }
 
 export function validateSingularQueryParameter(
   ctx: KoaContext,
   queryParameter: string | string[] | undefined
-): string | false {
+): string | undefined {
   if (
     !queryParameter ||
     (Array.isArray(queryParameter) && queryParameter.length > 1)
@@ -151,7 +152,7 @@ export function validateSingularQueryParameter(
       query: ctx.query,
       params: ctx.params,
     });
-    return false;
+    return undefined;
   }
 
   return Array.isArray(queryParameter) ? queryParameter[0] : queryParameter;
@@ -197,7 +198,7 @@ function isValidUserAddressType(
 export function validateUserAddressType(
   ctx: KoaContext,
   userAddressType: string | string[]
-): UserAddressType | false {
+): UserAddressType | undefined {
   const addressType = validateSingularQueryParameter(ctx, userAddressType);
 
   if (!addressType || !isValidUserAddressType(addressType)) {
@@ -207,7 +208,7 @@ export function validateUserAddressType(
       ...ctx.params,
       ...ctx.query,
     });
-    return false;
+    return undefined;
   }
 
   return addressType;
@@ -215,18 +216,18 @@ export function validateUserAddressType(
 
 export function validateGiftMessage(
   ctx: KoaContext,
-  giftMessage: string | string[]
-): string | false {
+  giftMessage: string | string[] | undefined
+): string | undefined {
   const message = validateSingularQueryParameter(ctx, giftMessage);
 
-  if (!message || message.length > maxGiftMessageLength) {
+  if (!message || message.length > +maxGiftMessageLength) {
     ctx.response.status = 400;
     ctx.body = "Invalid gift message!";
     ctx.state.logger.error("Invalid gift message!", {
       query: ctx.query,
       params: ctx.params,
     });
-    return false;
+    return undefined;
   }
 
   return validator.escape(message);
@@ -384,15 +385,26 @@ export function getValidatedApprovalParams(ctx: KoaContext): {
     );
   }
 
+  let approvedAddress: UserAddress;
+  try {
+    approvedAddress = normalizeEthereumAddress(rawApprovedAddress);
+  } catch (error) {
+    ctx.state.logger.error("Failed to normalize Ethereum address", {
+      rawApprovedAddress,
+      error: error instanceof Error ? error.message : error,
+    });
+    throw new BadRequest("Invalid approved address");
+  }
+
   if (!isAnyValidUserAddress(rawPayingAddress)) {
     throw new BadRequest("Invalid paying address");
-  } else if (!isAnyValidUserAddress(rawApprovedAddress)) {
+  } else if (!isAnyValidUserAddress(approvedAddress)) {
     throw new BadRequest("Invalid approved address");
   }
 
   return {
     payingAddress: rawPayingAddress,
-    approvedAddress: rawApprovedAddress,
+    approvedAddress,
   };
 }
 
@@ -493,7 +505,17 @@ function validatedPaidBy(ctx: KoaContext): UserAddress[] {
       paidBy = splitPaidBys.filter(isAnyValidUserAddress);
     }
   }
-  return paidBy;
+  return paidBy.map((address) => {
+    try {
+      return normalizeEthereumAddress(address);
+    } catch (error) {
+      ctx.state.logger.error("Failed to normalize Ethereum address", {
+        rawApprovedAddress: address,
+        error: error instanceof Error ? error.message : error,
+      });
+      throw new BadRequest("Invalid paid by address: " + address);
+    }
+  });
 }
 
 function validatedByteCount(ctx: KoaContext): ByteCount {
@@ -627,14 +649,21 @@ export function getValidatedArNSPriceParams(
 
   let userAddress: UserAddress | undefined = undefined;
   if (rawUserAddress !== undefined) {
-    const u = Array.isArray(rawUserAddress)
-      ? rawUserAddress[0]
-      : rawUserAddress;
-
-    if (!isAnyValidUserAddress(u)) {
+    try {
+      userAddress = normalizeEthereumAddress(
+        Array.isArray(rawUserAddress) ? rawUserAddress[0] : rawUserAddress
+      );
+    } catch (error) {
+      ctx.state.logger.error("Failed to normalize Ethereum address", {
+        rawUserAddress,
+        error: error instanceof Error ? error.message : error,
+      });
       throw new BadRequest("Invalid user address");
     }
-    userAddress = u;
+
+    if (!isAnyValidUserAddress(userAddress)) {
+      throw new BadRequest("Invalid user address");
+    }
   }
 
   return {
@@ -745,7 +774,17 @@ export function getValidatedArNSPurchaseQuoteParams(ctx: KoaContext): Omit<
     );
   }
 
-  if (!isAnyValidUserAddress(address)) {
+  let userAddress: UserAddress;
+  try {
+    userAddress = normalizeEthereumAddress(address);
+  } catch (error) {
+    ctx.state.logger.error("Failed to normalize Ethereum address", {
+      address,
+      error: error instanceof Error ? error.message : error,
+    });
+    throw new BadRequest("Invalid destination address");
+  }
+  if (!isAnyValidUserAddress(userAddress)) {
     throw new BadRequest("Invalid destination address");
   }
 
@@ -767,6 +806,40 @@ export function getValidatedArNSPurchaseQuoteParams(ctx: KoaContext): Omit<
     ...uiModeParams,
     method: method as StripePaymentMethod,
     currency: currency as SupportedFiatPaymentCurrencyType,
-    destinationAddress: address,
+    destinationAddress: userAddress,
   };
 }
+
+export const getSanitizedReferer = (ctx: KoaContext) => {
+  if (ctx.headers.referer === undefined) {
+    return undefined;
+  }
+
+  let referer: string;
+  if (Array.isArray(ctx.headers.referer)) {
+    referer = ctx.headers.referer[0];
+  } else {
+    referer = ctx.headers.referer;
+  }
+
+  // Trim whitespace and normalize
+  const cleaned = validator.trim(referer);
+
+  // Validate it’s a proper HTTP/HTTPS URL
+  if (
+    !validator.isURL(cleaned, {
+      protocols: ["http", "https"],
+      require_protocol: true,
+      require_host: true,
+      allow_fragments: true,
+      allow_underscores: true,
+    })
+  ) {
+    return undefined;
+  }
+
+  // Use the built-in URL constructor to normalize
+  const url = new URL(cleaned);
+  // Return normalized string (removes redundant slashes, decodes, etc.)
+  return url.toString();
+};

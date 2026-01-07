@@ -15,6 +15,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 import { SignatureConfig } from "@dha-team/arbundles";
+import { Keypair } from "@solana/web3.js";
 import Arweave from "arweave/node/common";
 import { stringToBuffer } from "arweave/node/lib/utils";
 import { RawAxiosRequestHeaders } from "axios";
@@ -24,7 +25,10 @@ import { HDNodeWallet } from "ethers";
 
 import { JWKInterface } from "../../src/types/jwkTypes";
 import { toB64Url } from "../../src/utils/base64";
-import { signEthereumData } from "../../src/utils/verifyArweaveSignature";
+import {
+  signEthereumData,
+  signSolanaData,
+} from "../../src/utils/verifySignedRequests";
 
 export async function signArweaveData(
   jwk: JWKInterface,
@@ -61,5 +65,20 @@ export async function signedRequestHeadersFromEthWallet(
     "x-nonce": nonce,
     "x-signature": signature,
     "x-signature-type": SignatureConfig.ETHEREUM,
+  };
+}
+
+export async function signedRequestHeadersFromSolanaKeypair(
+  keypair: Keypair,
+  nonce: string = randomUUID(),
+  data = ""
+): Promise<RawAxiosRequestHeaders> {
+  const signature = await signSolanaData(keypair, data + nonce);
+
+  return {
+    "x-public-key": keypair.publicKey.toBase58(),
+    "x-nonce": nonce,
+    "x-signature": signature,
+    "x-signature-type": SignatureConfig.SOLANA,
   };
 }

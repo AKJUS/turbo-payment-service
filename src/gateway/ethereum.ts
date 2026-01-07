@@ -26,11 +26,12 @@ import {
   GatewayParams,
   TransactionInfo,
   TransactionStatus,
+  turboCreditDestinationAddressRegex,
 } from "./gateway";
 
 export class EthereumGateway extends Gateway {
   public endpoint: URL;
-  private provider: ethers.JsonRpcProvider;
+  protected provider: ethers.JsonRpcProvider;
 
   constructor({
     endpoint = gatewayUrls.ethereum,
@@ -79,10 +80,22 @@ export class EthereumGateway extends Gateway {
         throw new PaymentTransactionNotFound(transactionId);
       }
 
+      // Parse optional destination address
+      let turboCreditDestinationAddress: string | undefined;
+      if (txResponse.data && txResponse.data !== "0x") {
+        const decoded = ethers.toUtf8String(txResponse.data);
+        logger.debug("Decoded Ethereum tx data", { decoded });
+        const match = decoded.match(turboCreditDestinationAddressRegex);
+        if (match) {
+          turboCreditDestinationAddress = match[1];
+        }
+      }
+
       const tx = {
         transactionQuantity: BigNumber(txResponse.value.toString()),
         transactionSenderAddress: txResponse.from,
         transactionRecipientAddress: txResponse.to ?? "",
+        turboCreditDestinationAddress,
       };
 
       return tx;

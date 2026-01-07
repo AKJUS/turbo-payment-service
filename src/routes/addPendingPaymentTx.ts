@@ -15,7 +15,6 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 import { Next } from "koa";
-import getRawBody from "raw-body";
 
 import { cryptoFundExcludedAddresses } from "../constants";
 import {
@@ -32,8 +31,12 @@ import {
   PaymentTransactionRecipientOnExcludedList,
 } from "../database/errors";
 import { KoaContext } from "../server";
-import { W, isSupportedPaymentToken } from "../types";
+import { TokenType, W, isSupportedPaymentToken } from "../types";
+import { isAnyValidUserAddress } from "../utils/base64";
+import { getRequestRawBody } from "../utils/common";
+import { normalizeEthereumAddress } from "../utils/normalizeEthereumAddress";
 import { sendCryptoFundSlackMessage } from "../utils/slack";
+import { getSanitizedReferer } from "../utils/validators";
 import { walletAddresses } from "./info";
 
 export async function addPendingPaymentTx(ctx: KoaContext, _next: Next) {
@@ -41,7 +44,7 @@ export async function addPendingPaymentTx(ctx: KoaContext, _next: Next) {
   let logger = ctx.state.logger;
 
   try {
-    const rawBody = await getRawBody(ctx.req);
+    const rawBody = await getRequestRawBody(ctx);
     let tx_id: string;
     try {
       const parsedBody = JSON.parse(rawBody.toString());
@@ -117,7 +120,37 @@ export async function addPendingPaymentTx(ctx: KoaContext, _next: Next) {
       );
     }
 
-    const { inclusiveAdjustments, finalPrice } =
+    let destinationAddressType: TokenType | false = false;
+    let destinationAddress: string | undefined = undefined;
+
+    // Validate address format and normalize it
+    if (pendingTx.turboCreditDestinationAddress !== undefined) {
+      try {
+        destinationAddress = normalizeEthereumAddress(
+          pendingTx.turboCreditDestinationAddress
+        );
+      } catch (error) {
+        logger.error("Failed to normalize Turbo Credit Destination Address", {
+          address: pendingTx.turboCreditDestinationAddress,
+          error: error instanceof Error ? error.message : error,
+        });
+        throw new BadRequest(
+          "Invalid destination address format on Turbo Credit Destination Address"
+        );
+      }
+      destinationAddressType = isAnyValidUserAddress(destinationAddress);
+      if (destinationAddressType === false) {
+        throw new BadRequest(
+          // Note: Consider sending the payment to the original sender instead? The user will have sent
+          // funds to us with the intention of crediting an invalid destination address. If we error
+          // we may have action to take to refund the user. If we silently accept and credit
+          // the original sender, we may be going against user intent -- but they could use credit sharing to self-fix.
+          "Invalid destination address format on Turbo Credit Destination Address"
+        );
+      }
+    }
+
+    const { inclusiveAdjustments, finalPrice, usdEquivalent } =
       await pricingService.getWCForCryptoPayment({
         amount: W(pendingTx.transactionQuantity),
         token,
@@ -130,9 +163,13 @@ export async function addPendingPaymentTx(ctx: KoaContext, _next: Next) {
       transactionId: tx_id,
       transactionQuantity: pendingTx.transactionQuantity,
       tokenType: token,
-      destinationAddress: pendingTx.transactionSenderAddress,
-      destinationAddressType: token,
+      destinationAddress:
+        destinationAddress ?? pendingTx.transactionSenderAddress,
+      transactionSenderAddress: pendingTx.transactionSenderAddress,
+      destinationAddressType: destinationAddressType || token,
       winstonCreditAmount: finalPrice.winc,
+      referer: getSanitizedReferer(ctx),
+      usdEquivalent,
     };
 
     const newPendingWithoutCatalogIds = {
@@ -176,8 +213,9 @@ export async function addPendingPaymentTx(ctx: KoaContext, _next: Next) {
       };
     }
   } catch (error) {
-    logger.error("Error adding pending payment transaction", error, {
+    logger.error("Error adding pending payment transaction", {
       errorMessage: error instanceof Error ? error.message : "Unknown error",
+      errorStack: error instanceof Error ? error.stack : undefined,
     });
 
     if (

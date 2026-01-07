@@ -18,7 +18,7 @@ import { fromB64Url } from "@ar.io/sdk";
 import { expect } from "chai";
 
 import { toB64Url } from "../../src/utils/base64";
-import { signEthereumData } from "../../src/utils/verifyArweaveSignature";
+import { signEthereumData } from "../../src/utils/verifySignedRequests";
 import {
   signArweaveData,
   signedRequestHeadersFromJwk,

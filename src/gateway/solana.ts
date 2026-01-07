@@ -15,8 +15,11 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 import { BadRequest } from "@ar.io/sdk";
+import { ReadThroughPromiseCache } from "@ardrive/ardrive-promise-cache";
 import {
+  AddressLookupTableAccount,
   CompiledInstruction,
+  MessageAccountKeys,
   MessageCompiledInstruction,
   PublicKey,
   Connection as SolanaConnection,
@@ -39,12 +42,17 @@ import {
   GatewayParams,
   TransactionInfo,
   TransactionStatus,
+  turboCreditDestinationAddressRegex,
 } from "./gateway";
 
 export class SolanaGateway extends Gateway {
   public endpoint: URL;
 
   private connection: SolanaConnection;
+  private readonly readThroughAddressLookupCache: ReadThroughPromiseCache<
+    string,
+    AddressLookupTableAccount | null
+  >;
 
   constructor({
     endpoint = gatewayUrls.solana,
@@ -57,6 +65,18 @@ export class SolanaGateway extends Gateway {
     });
     this.endpoint = endpoint;
     this.connection = new SolanaConnection(endpoint.toString());
+    this.readThroughAddressLookupCache = new ReadThroughPromiseCache({
+      cacheParams: {
+        cacheCapacity: 100,
+        cacheTTL: 15 * 60 * 1000, // 15 minutes
+      },
+      readThroughFunction: async (key: string) => {
+        const result = await this.connection.getAddressLookupTable(
+          new PublicKey(key)
+        );
+        return result.value;
+      },
+    });
   }
 
   public async getTransactionStatus(
@@ -135,18 +155,46 @@ export class SolanaGateway extends Gateway {
     tx: VersionedTransactionResponse
   ): TransactionInstruction[] {
     const msg = tx.transaction.message;
+    logger.debug("Transaction message", { msg });
     // Legacy txs have msg.instructions; v0/v1 have msg.compiledInstructions
     const outerCompiled =
       "compiledInstructions" in msg
         ? msg.compiledInstructions
         : // @ts-expect-error  – legacy message has `instructions`
           (msg.instructions as CompiledInstruction[]);
+    logger.debug("Transaction outer instructions", { outerCompiled });
     const innerCompiled =
       tx.meta?.innerInstructions?.flatMap((ii) => ii.instructions) ?? [];
+    logger.debug("Transaction inner instructions", { innerCompiled });
 
     return [...outerCompiled, ...innerCompiled].map((ci) =>
       this.decompileTransactionInstructions(ci, msg)
     );
+  }
+
+  private async resolveAccountKeys(
+    msg: VersionedMessage
+  ): Promise<MessageAccountKeys> {
+    if (
+      !("addressTableLookups" in msg) ||
+      msg.addressTableLookups.length === 0
+    ) {
+      return msg.getAccountKeys();
+    }
+
+    const tables = await Promise.all(
+      msg.addressTableLookups.map(async (lookup) =>
+        this.readThroughAddressLookupCache.get(lookup.accountKey.toBase58())
+      )
+    );
+
+    const validAddressLookupEntries = tables.filter(
+      (v): v is AddressLookupTableAccount => !!v
+    );
+
+    return msg.getAccountKeys({
+      addressLookupTableAccounts: validAddressLookupEntries,
+    });
   }
 
   private solanaRecipientAddress = new PublicKey(walletAddresses["solana"]);
@@ -159,6 +207,8 @@ export class SolanaGateway extends Gateway {
         commitment: "confirmed",
         maxSupportedTransactionVersion: 0,
       });
+
+      logger.debug("Fetched transaction from Solana", { transactionId, tx });
       if (!tx || !tx.meta) throw new PaymentTransactionNotFound(transactionId);
 
       const allTxIxs = this.getAllTxInstructions(tx);
@@ -192,13 +242,26 @@ export class SolanaGateway extends Gateway {
       const instructionQty = BigNumber(lamports.toString());
 
       /* Verify our balance actually increased by that amount */
-      const recvIdx = tx.transaction.message
-        .getAccountKeys()
-        .staticAccountKeys.findIndex((k) =>
-          k.equals(this.solanaRecipientAddress)
+
+      const accountKeys = await this.resolveAccountKeys(tx.transaction.message);
+      const recipientIndex = accountKeys.staticAccountKeys.findIndex((k) =>
+        k.equals(this.solanaRecipientAddress)
+      );
+
+      if (recipientIndex < 0) {
+        throw new Error(
+          `Failed to find recipient account ${this.solanaRecipientAddress.toBase58()} in resolved account keys: ${accountKeys.staticAccountKeys.map(
+            (k) => k.toBase58()
+          )}`
         );
-      const delta = BigNumber(tx.meta.postBalances[recvIdx]).minus(
-        tx.meta.preBalances[recvIdx]
+      }
+
+      logger.debug("Recipient account index", {
+        recipientIndex,
+        message: tx.transaction.message,
+      });
+      const delta = BigNumber(tx.meta.postBalances[recipientIndex]).minus(
+        tx.meta.preBalances[recipientIndex]
       );
 
       if (!delta.eq(instructionQty) || delta.lte(0)) {
@@ -208,11 +271,37 @@ export class SolanaGateway extends Gateway {
         );
       }
 
-      return {
+      // derive optional turboCreditDestinationAddress from transaction memo
+      const memoInstructions = allTxIxs.filter((ix) => {
+        const memoProgramId = new PublicKey(
+          "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"
+        );
+        return ix.programId.equals(memoProgramId);
+      });
+
+      let turboCreditDestinationAddress: string | undefined = undefined;
+      if (memoInstructions.length > 0) {
+        for (const ix of memoInstructions) {
+          const memoData = ix.data.toString();
+          const match = memoData.match(turboCreditDestinationAddressRegex);
+          if (match) {
+            turboCreditDestinationAddress = match[1];
+            logger.info("Found turbo credit destination address in SOL memo", {
+              turboCreditDestinationAddress,
+            });
+            break;
+          }
+        }
+      }
+
+      const transactionInfo: TransactionInfo = {
         transactionQuantity: delta,
         transactionSenderAddress: fromPubkey.toBase58(),
         transactionRecipientAddress: this.solanaRecipientAddress.toBase58(),
+        turboCreditDestinationAddress,
       };
+
+      return transactionInfo;
     }, transactionId);
   }
 }

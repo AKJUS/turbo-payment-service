@@ -43,7 +43,14 @@ export type TransactionInfo = {
   transactionQuantity: BigNumber;
   transactionSenderAddress: string;
   transactionRecipientAddress: string;
+  turboCreditDestinationAddress?: string;
 };
+
+export const turboCreditDestinationAddressRegex =
+  /\bturboCreditDestinationAddress=([A-Za-z0-9_-]+)/i;
+
+export const turboCreditDestinationAddressGqlTagName =
+  "Turbo-Credit-Destination-Address";
 
 export abstract class Gateway {
   public abstract endpoint: URL;
@@ -104,7 +111,12 @@ export abstract class Gateway {
         ) {
           throw error;
         }
-        logger.error("Error getting transaction", { error });
+        logger.error("Error getting transaction", {
+          error: error instanceof Error ? error.message : error,
+          txId,
+          gateway: this.endpoint,
+          attempt: i,
+        });
       }
 
       if (i === this.pendingTxMaxAttempts - 1) {

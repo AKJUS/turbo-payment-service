@@ -15,10 +15,10 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 import { Next } from "koa";
-import getRawBody from "raw-body";
 import { Stripe } from "stripe";
 
 import { KoaContext } from "../../server";
+import { getRequestRawBody } from "../../utils/common";
 import { handleDisputeCreatedEvent } from "./eventHandlers/disputeCreatedEventHandler";
 import { handlePaymentSuccessEvent } from "./eventHandlers/paymentSuccessEventHandler";
 
@@ -34,8 +34,7 @@ export async function stripeRoute(ctx: KoaContext, next: Next) {
 
   // get the webhook signature and raw body for verification
   const sig = ctx.request.headers["stripe-signature"] as string;
-  const rawBody = await getRawBody(ctx.req);
-
+  const rawBody = await getRequestRawBody(ctx);
   let event;
 
   try {

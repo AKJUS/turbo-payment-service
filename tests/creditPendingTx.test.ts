@@ -199,4 +199,67 @@ describe("creditPendingTransactionsHandler", () => {
       .first();
     expect(user).to.be.undefined;
   });
+
+  it("should credit destination address that differs from sender address", async () => {
+    const testId = "unique test id pending job handler to be confirmed diff";
+    const userAddress =
+      "unique test address for confirming pending transaction handler diff";
+    const senderAddress =
+      "unique test address for confirming pending transaction handler diff sender";
+
+    await dbTestHelper.insertStubPendingPaymentTransaction({
+      transaction_id: testId,
+      destination_address: userAddress,
+      transaction_sender_address: senderAddress,
+    });
+
+    stub(gatewayMap.arweave, "getTransactionStatus").resolves({
+      status: "confirmed",
+      blockHeight: 100,
+    });
+    await creditPendingTransactionsHandler({ gatewayMap });
+
+    const results = await paymentDatabase[
+      "writer"
+    ]<PendingPaymentTransactionDBResult>(
+      tableNames.pendingPaymentTransaction
+    ).where({
+      transaction_id: testId,
+    });
+
+    // expect the transaction to be moved to the credited table
+    expect(results.length).to.equal(0);
+
+    const creditedResults = await paymentDatabase[
+      "writer"
+    ]<CreditedPaymentTransactionDBResult>(
+      tableNames.creditedPaymentTransaction
+    ).where({
+      transaction_id: testId,
+    });
+    expect(creditedResults.length).to.equal(1);
+    expect(creditedResults[0].transaction_sender_address).to.equal(
+      senderAddress
+    );
+    expect(creditedResults[0].destination_address).to.equal(userAddress);
+    expect(creditedResults[0].block_height).to.equal("100");
+
+    // Expect the user to have been created with updated balance
+    const user = await dbTestHelper
+      .knex<UserDBResult>(tableNames.user)
+      .where({
+        user_address: userAddress,
+      })
+      .first();
+    expect(user?.winston_credit_balance).to.equal("100");
+
+    // Expect the sender to NOT have been created with updated balance
+    const sender = await dbTestHelper
+      .knex<UserDBResult>(tableNames.user)
+      .where({
+        user_address: senderAddress,
+      })
+      .first();
+    expect(sender).to.be.undefined;
+  });
 });

@@ -35,7 +35,13 @@ import { MessageResult } from "@permaweb/aoconnect/dist/lib/result";
 import { Tag } from "arweave/node/lib/transaction";
 import winston from "winston";
 
-import { Gateway, GatewayParams, TransactionInfo, TransactionStatus } from ".";
+import {
+  Gateway,
+  GatewayParams,
+  TransactionInfo,
+  TransactionStatus,
+  turboCreditDestinationAddressGqlTagName,
+} from ".";
 import { msPerMinute } from "../constants";
 import {
   ArNSNameType,
@@ -385,6 +391,7 @@ export class ARIOGateway extends Gateway implements ARIOInterface {
     let result: MessageResult | undefined;
     try {
       result = await this.aoResultReadThroughPromiseCache.get(transactionId);
+      this.logger.debug("Read AO message result", { transactionId, result });
       if (
         result === undefined ||
         ("error" in result &&
@@ -423,10 +430,44 @@ export class ARIOGateway extends Gateway implements ARIOInterface {
         throw new Error("AO Result is missing required tags!");
       }
 
+      let turboCreditDestinationAddress: string | undefined = undefined;
+
+      // Example Data:
+      // "Output": {
+      //       "data": "Pruning state at timestamp: 1761332924470\n{\"_e\":1,\"Recipient\":\"NlQZT84j3RXav1Y9WRKZWd360D51os3PXH3aDDFTqjk\",\"Recipient-Formatted\":\"NlQZT84j3RXav1Y9WRKZWd360D51os3PXH3aDDFTqjk\",\"From-Formatted\":\"jaxl_dxqJ00gEgQazGASFXVRvO4h-Q0_vnaLtuOUoWU\",\"Sender-Previous-Balance\":9989999995,\"Message-Id\":\"3CNAVBgEnR4A5g88xFAC0IJAz1lgfWmgsVC8A5djpaE\",\"Variant\":\"ao.TN.1\",\"Content-Type\":\"text/plain\",\"Action\":\"Transfer\",\"Type\":\"Message\",\"Timestamp\":1761332924470,\"Recipient-New-Balance\":10000006,\"Memory-KiB-Used\":11023.890625,\"SDK\":\"aoconnect\",\"Quantity\":\"1\",\"Handler-Memory-KiB-Used\":10962.97265625,\"Cast\":false,\"Epoch-Index\":472,\"Final-Memory-KiB-Used\":10954.38671875,\"Cron\":false,\"Turbo-SDK\":\"1.33.0\",\"Sender-New-Balance\":9989999994,\"Recipient-Previous-Balance\":10000005,\"From\":\"jaxl_dxqJ00gEgQazGASFXVRvO4h-Q0_vnaLtuOUoWU\",\"Turbo-Credit-Destination-Address\":\"0x02f40b84CdDe657245049476E1E01DDffde6a21c\",\"Data-Protocol\":\"ao\"}",
+      //     },
+
+      // grab the the first JSON block that follows the newline character
+      // in the Output.data that contains "Action":"Transfer" and safely trim white space
+
+      const data = result.Output.data;
+      const jsonMatch = data
+        .substring(data.indexOf("\n") + 1)
+        .trim()
+        .match(/^\{.*\}/s);
+
+      if (jsonMatch) {
+        try {
+          const parsed = JSON.parse(jsonMatch[0]);
+          turboCreditDestinationAddress =
+            parsed["Turbo-Credit-Destination-Address"];
+          this.logger.info(
+            `Found ${turboCreditDestinationAddressGqlTagName} tag in AO message: ${turboCreditDestinationAddress}`,
+            { transactionId }
+          );
+        } catch (e) {
+          this.logger.warn("Failed to parse Output.data JSON", {
+            error: e instanceof Error ? e.message : e,
+            transactionId,
+          });
+        }
+      }
+
       return {
         transactionQuantity,
         transactionRecipientAddress,
         transactionSenderAddress,
+        turboCreditDestinationAddress,
       };
     } catch (error) {
       this.logger.error("Error reading AO message", {
