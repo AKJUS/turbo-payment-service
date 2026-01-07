@@ -64,6 +64,10 @@ export const userAddressTypes = [
   "matic",
   "pol",
   "base-eth",
+  "usdc",
+  "base-usdc",
+  "base-ario",
+  "polygon-usdc",
 ] as const;
 export type UserAddressType = (typeof userAddressTypes)[number];
 
@@ -120,6 +124,7 @@ export interface TopUpQuote {
   quoteCreationDate: Timestamp;
   paymentProvider: PaymentProvider;
   giftMessage?: string;
+  referer?: string;
 }
 
 export type PendingPaymentTransaction = {
@@ -131,7 +136,12 @@ export type PendingPaymentTransaction = {
   winstonCreditAmount: WC;
 
   destinationAddress: UserAddress;
-  destinationAddressType: DestinationAddressType;
+  destinationAddressType: UserAddressType;
+  transactionSenderAddress: UserAddress;
+
+  usdEquivalent: number;
+
+  referer?: string;
 };
 
 export type FailedPaymentTransaction = PendingPaymentTransaction & {
@@ -158,6 +168,17 @@ export type CreateNewCreditedTransactionParams = Omit<
   adjustments: PaymentAdjustment[];
 };
 
+// For x402 payments: combines credited transaction + payment receipt in one atomic operation
+export type CreateNewX402CreditedTransactionParams = Omit<
+  CreateNewCreditedTransactionParams,
+  "blockHeight" | "transactionSenderAddress"
+> & {
+  // Additional fields for the payment_receipt record
+  paymentAmount: PaymentAmount; // Actual charged amount (after discounts)
+  quotedPaymentAmount: PaymentAmount; // Original amount before discounts
+  currencyType: CurrencyType;
+};
+
 export type PendingPaymentTransactionDBInsert = {
   transaction_id: string;
   token_type: string;
@@ -165,11 +186,16 @@ export type PendingPaymentTransactionDBInsert = {
   winston_credit_amount: string;
   destination_address: string;
   destination_address_type: string;
+  transaction_sender_address: string;
   created_date?: string;
+  referer?: string;
+  usd_equivalent: number;
 };
 
 export type PendingPaymentTransactionDBResult =
-  Required<PendingPaymentTransactionDBInsert>;
+  PendingPaymentTransactionDBInsert & {
+    created_date: string;
+  };
 
 export type FailedPaymentTransactionDBInsert =
   PendingPaymentTransactionDBResult & {
@@ -344,12 +370,6 @@ export interface SingleUseCodePaymentCatalog extends PaymentAdjustmentCatalog {
   maximumDiscountAmount: number;
 }
 
-export interface UserDBInsert {
-  user_address: string;
-  user_address_type: string;
-  winston_credit_balance: string;
-}
-
 export type AuditChangeReason =
   | "upload"
   | "approved_upload"
@@ -371,7 +391,8 @@ export type AuditChangeReason =
   | "arns_account_creation"
   | "arns_purchase_order"
   | "approved_arns_purchase_order"
-  | "arns_purchase_order_failed";
+  | "arns_purchase_order_failed"
+  | "x402_payment";
 
 export interface AuditLogInsert {
   user_address: string;
@@ -385,9 +406,15 @@ export interface AuditLogDBResult extends AuditLogInsert {
   audit_date: string;
 }
 
+export interface UserDBInsert {
+  user_address: string;
+  user_address_type: string;
+  winston_credit_balance: string;
+}
 export interface UserDBResult extends UserDBInsert {
   promotional_info: JsonSerializable;
   user_creation_date: string;
+  wallet_labels?: string; // CSV of labels applied to this wallet TODO: implement, show on top up notifications
 }
 
 export interface TopUpQuoteDBInsert {
@@ -401,6 +428,7 @@ export interface TopUpQuoteDBInsert {
   payment_provider: string;
   quote_expiration_date: string;
   gift_message?: string;
+  referer?: string;
 }
 
 export interface TopUpQuoteDBResult extends TopUpQuoteDBInsert {
@@ -682,6 +710,7 @@ export type ArNSPurchaseParams = Omit<ArNSTokenCostParams, "assertBalance"> & {
   /** USD to ARIO rate at the time of purchase */
   usdArioRate: number;
   paidBy: UserAddress[];
+  referer?: string;
 };
 
 type ArNSPurchaseQuoteFields = {
@@ -691,6 +720,7 @@ type ArNSPurchaseQuoteFields = {
   quoteExpirationDate: Timestamp;
   paymentProvider: PaymentProvider;
   excessWincAmount: WC;
+  referer?: string;
 };
 
 export type ArNSPurchaseQuoteParams = Omit<
@@ -778,6 +808,7 @@ type ArNSPurchaseQuoteDBCols = {
   quoted_payment_amount: string;
   currency_type: string;
   excess_winc: string;
+  referer?: string;
 };
 
 export type ArNSPurchaseQuoteDBInsert = ArNSPurchaseDBCols &

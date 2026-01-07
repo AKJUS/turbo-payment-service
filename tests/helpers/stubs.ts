@@ -16,6 +16,8 @@
  */
 import Stripe from "stripe";
 
+import { CoinGeckoResponse } from "../../src/pricing/oracles/tokenToFiatOracle";
+
 export const stubTxId1 = "0000000000000000000000000000000000000000001";
 export const stubTxId2 = "0000000000000000000000000000000000000000002";
 
@@ -265,50 +267,18 @@ export const stripeStubEvent = ({
   } as Stripe.Event;
 };
 
-export const expectedTokenPrices = {
+export const expectedTokenPrices: CoinGeckoResponse = {
   arweave: {
     usd: 7.02,
-    aed: 25.78,
-    ars: 1604.35,
     aud: 10.36,
-    bdt: 754.47,
-    bmd: 7.02,
     brl: 34.72,
     cad: 9.39,
-    chf: 6.25,
-    clp: 5528.94,
-    cny: 48.68,
-    czk: 149.96,
-    dkk: 47.61,
     eur: 6.39,
     gbp: 5.56,
     hkd: 54.99,
-    huf: 2362.82,
-    idr: 103201,
-    ils: 25.61,
     inr: 575.23,
     jpy: 943.32,
-    krw: 9256.61,
-    lkr: 2224.06,
-    mmk: 14756.72,
-    mxn: 123.3,
-    myr: 31.26,
-    ngn: 3239.16,
-    nok: 73.8,
-    nzd: 11.03,
-    php: 391.16,
-    pkr: 1997.69,
-    pln: 28.89,
-    rub: 534.4,
-    sar: 26.33,
-    sek: 71.75,
     sgd: 9.31,
-    thb: 236,
-    try: 137.24,
-    twd: 215.55,
-    uah: 258.2,
-    vnd: 164811,
-    zar: 132.44,
   },
   ethereum: {
     usd: 3544.24,
@@ -346,7 +316,7 @@ export const expectedTokenPrices = {
     hkd: 0.181921,
     brl: 0.126463,
   },
-  "matic-network": {
+  "polygon-ecosystem-token": {
     usd: 0.368571,
     jpy: 52.83,
     eur: 0.331564,
@@ -381,6 +351,18 @@ export const expectedTokenPrices = {
     cad: 0.497505,
     hkd: 2.87,
     brl: 2.05,
+  },
+  "usd-coin": {
+    usd: 1.0,
+    jpy: 153.0,
+    eur: 0.93,
+    gbp: 0.8,
+    inr: 83.0,
+    aud: 1.54,
+    sgd: 1.36,
+    cad: 1.32,
+    hkd: 7.8,
+    brl: 5.1,
   },
 };
 

@@ -19,7 +19,9 @@ import jwt from "jsonwebtoken";
 import { Context, Next } from "koa";
 import winston from "winston";
 
-import { verifySigAndGetNativeAddress } from "../utils/verifyArweaveSignature";
+import { getRequestRawBody } from "../utils/common";
+import { normalizeEthereumAddress } from "../utils/normalizeEthereumAddress";
+import { verifySigAndGetNativeAddress } from "../utils/verifySignedRequests";
 
 // You should use a secure and secret key for JWT token generation
 const JWT_SECRET = process.env.JWT_SECRET || "your-secret-key";
@@ -52,6 +54,8 @@ export async function verifySignature(ctx: Context, next: Next): Promise<void> {
     const supportedSignatureTypes: SignatureConfig[] = [
       SignatureConfig.ARWEAVE,
       SignatureConfig.ETHEREUM,
+      SignatureConfig.SOLANA,
+      SignatureConfig.ED25519,
     ];
     if (
       !signature ||
@@ -72,12 +76,20 @@ export async function verifySignature(ctx: Context, next: Next): Promise<void> {
       return next();
     }
 
+    let postBodyData: string | undefined;
+    if (ctx.request.method === "POST") {
+      const rawBody = (await getRequestRawBody(ctx)).toString();
+      if (rawBody.length > 0) {
+        postBodyData = JSON.stringify(rawBody);
+      }
+    }
+
+    // NOTE: EVM addresses are normalized inside verifySigAndGetNativeAddress
     const maybeWalletAddress = await verifySigAndGetNativeAddress({
       signatureType,
       publicKey,
       signature,
-      // TODO: Verify from additional DATA on POST
-      additionalData: undefined,
+      postBodyData: postBodyData,
       nonce: nonce,
     });
 
@@ -105,7 +117,12 @@ export async function verifySignature(ctx: Context, next: Next): Promise<void> {
       ctx.set("Authorization", `Bearer ${token}`);
     }
   } catch (error) {
-    logger.error(error);
+    logger.error("Error verifying signature", {
+      error: error instanceof Error ? error.message : error,
+      signature,
+      publicKey,
+      nonce,
+    });
   }
   return next();
 }
@@ -122,6 +139,17 @@ export async function addressFromQuery(
     return;
   }
 
-  ctx.state.walletAddress = address;
+  try {
+    // Normalize Ethereum addresses to EIP-55 checksum format
+    // This will throw if the address has an invalid checksum
+    ctx.state.walletAddress = normalizeEthereumAddress(address);
+  } catch (error) {
+    ctx.status = 400;
+    ctx.body = `Invalid address format: ${
+      error instanceof Error ? error.message : "Unknown error"
+    }`;
+    return;
+  }
+
   return next();
 }

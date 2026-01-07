@@ -42,9 +42,11 @@ import { Payment } from "../types/payment";
 import { winstonToCredits } from "../types/winston";
 import { isValidUserAddress } from "../utils/base64";
 import { toStripeMetadata } from "../utils/common";
+import { normalizeEthereumAddress } from "../utils/normalizeEthereumAddress";
 import { parseQueryParams } from "../utils/parseQueryParams";
 import {
   assertUiModeAndUrls,
+  getSanitizedReferer,
   validateDestinationAddressType,
   validateGiftMessage,
 } from "../utils/validators";
@@ -65,7 +67,7 @@ export async function topUp(ctx: KoaContext, next: Next) {
     address: rawDestinationAddress,
   } = ctx.params;
 
-  const referer = ctx.headers.referer;
+  const referer = getSanitizedReferer(ctx);
 
   const loggerObject = { amount, currency, method, rawDestinationAddress };
 
@@ -99,10 +101,9 @@ export async function topUp(ctx: KoaContext, next: Next) {
     return next();
   }
 
-  const giftMessage = rawGiftMessage
-    ? validateGiftMessage(ctx, rawGiftMessage)
-    : undefined;
-  if (giftMessage === false) {
+  const giftMessage = validateGiftMessage(ctx, rawGiftMessage);
+  if (rawGiftMessage !== undefined && giftMessage === undefined) {
+    // invalid gift message
     return next();
   }
 
@@ -163,15 +164,25 @@ export async function topUp(ctx: KoaContext, next: Next) {
     // Escape email address to prevent XSS
     destinationAddress = validator.escape(rawDestinationAddress);
   } else {
-    if (!isValidUserAddress(rawDestinationAddress, destinationAddressType)) {
+    try {
+      destinationAddress = normalizeEthereumAddress(rawDestinationAddress);
+    } catch (error) {
+      logger.error("Failed to normalize Ethereum address", {
+        rawDestinationAddress,
+        error: error instanceof Error ? error.message : error,
+      });
+      ctx.response.status = 400;
+      ctx.body = "Destination address is not a valid address!";
+      return next();
+    }
+
+    if (!isValidUserAddress(destinationAddress, destinationAddressType)) {
       ctx.response.status = 403;
       ctx.body =
         "Destination address is not a valid supported native wallet address!";
       logger.warn("Invalid destination address", loggerObject);
       return next();
     }
-
-    destinationAddress = rawDestinationAddress;
   }
 
   let currencyLimitations: CurrencyLimitations;
@@ -258,6 +269,7 @@ export async function topUp(ctx: KoaContext, next: Next) {
     paymentProvider: "stripe",
     adjustments,
     giftMessage,
+    referer,
   };
 
   const { paymentProvider, adjustments: _a, ...stripeMetadataRaw } = topUpQuote;

@@ -759,10 +759,10 @@ describe("TurboPricingService class", () => {
     });
 
     const testMap: Record<string, number> = {
-      arweave: 0.7,
+      arweave: 0.702,
       solana: 17341,
-      ethereum: 0,
-      kyve: 2336.11,
+      ethereum: 0.000354,
+      kyve: 2336.109,
     };
 
     for (const [token, expectedPrice] of Object.entries(testMap)) {

@@ -14,15 +14,14 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-import { AxiosInstance } from "axios";
 import BigNumber from "bignumber.js";
 
-import { createAxiosInstance } from "../axiosClient";
 import { gatewayUrls } from "../constants";
 import {
   PaymentTransactionNotMined,
   TransactionNotAPaymentTransaction,
 } from "../database/errors";
+import { RetryHttpClient, createRetryHttpClient } from "../httpClient";
 import globalLogger from "../logger";
 import {
   Gateway,
@@ -77,21 +76,19 @@ function isKyveTransferTx(tx: KyveTx | KyveTransferTx): tx is KyveTransferTx {
 }
 
 type KyveGatewayParams = GatewayParams & {
-  axiosInstance?: AxiosInstance;
+  httpClient?: RetryHttpClient;
 };
 
 export class KyveGateway extends Gateway {
   public endpoint: URL;
-  private axiosInstance: AxiosInstance;
+  private httpClient: RetryHttpClient;
 
   constructor({
     endpoint = gatewayUrls.kyve,
     paymentTxPollingWaitTimeMs,
     pendingTxMaxAttempts = 3,
-    axiosInstance = createAxiosInstance({
-      retries: 3,
-      // Retry only on 5xx errors
-      config: { validateStatus: (status) => status >= 200 && status < 500 },
+    httpClient = createRetryHttpClient({
+      maxTries: 4,
     }),
   }: KyveGatewayParams = {}) {
     super({
@@ -99,7 +96,7 @@ export class KyveGateway extends Gateway {
       pendingTxMaxAttempts,
     });
     this.endpoint = endpoint;
-    this.axiosInstance = axiosInstance;
+    this.httpClient = httpClient;
   }
 
   private get txEndpoint() {
@@ -109,7 +106,7 @@ export class KyveGateway extends Gateway {
   public getTransaction(transactionId: string): Promise<TransactionInfo> {
     return this.pollGatewayForTx(async () => {
       globalLogger.debug("Getting transaction...", { transactionId });
-      const response = await this.axiosInstance.get<KyveApiResponse>(
+      const response = await this.httpClient.get<KyveApiResponse>(
         this.txEndpoint + transactionId
       );
 
@@ -147,7 +144,7 @@ export class KyveGateway extends Gateway {
   public async getTransactionStatus(
     transactionId: string
   ): Promise<TransactionStatus> {
-    const response = await this.axiosInstance.get<KyveApiResponse>(
+    const response = await this.httpClient.get<KyveApiResponse>(
       this.txEndpoint + transactionId
     );
 

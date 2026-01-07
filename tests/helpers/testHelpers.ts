@@ -14,13 +14,11 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-import axiosPackage from "axios";
 import { expect } from "chai";
 import { HDNodeWallet } from "ethers";
 import { Knex } from "knex";
 import Stripe from "stripe";
 
-import { createAxiosInstance } from "../../src/axiosClient";
 import { PostgresDatabase } from "../../src/database/postgres";
 import { MandrillEmailProvider } from "../../src/emailProvider";
 import {
@@ -32,7 +30,10 @@ import {
   SolanaGateway,
 } from "../../src/gateway";
 import { ARIOGateway } from "../../src/gateway/ario";
+import { BaseARIOGateway } from "../../src/gateway/base-ario";
 import { BaseEthGateway } from "../../src/gateway/base-eth";
+import { UsdcGateway } from "../../src/gateway/usdc";
+import { RetryHttpClient, createRetryHttpClient } from "../../src/httpClient";
 import {
   ArweaveBytesToWinstonOracle,
   ReadThroughBytesToWinstonOracle,
@@ -43,6 +44,7 @@ import {
 } from "../../src/pricing/oracles/tokenToFiatOracle";
 import { TurboPricingService } from "../../src/pricing/pricing";
 import { JWKInterface } from "../../src/types/jwkTypes";
+import { CompositeX402Service } from "../../src/x402";
 import { DbTestHelper } from "../dbTestHelper";
 
 const port = process.env.PORT ?? 1234;
@@ -104,6 +106,7 @@ export function listTables(pg: Knex): Knex.Raw<KnexRawResult> {
   );
 }
 
+/** AR JWK Test Fixture */
 export const testArweaveWallet: JWKInterface = {
   kty: "RSA", // cspell:disable
   n: "i0V3ejfc2ZFFRptzx5Tx8ShWtO9LTvunuqMbgqymvMNPjtFWi6pyg6xTIl0qL4xb5Dtv-5O8GO4lfNn5mPDnCfNGIrcY0TO82HH8CVT5g2KsZzBec_XjjxwKeRmoYzMB2JxCBzMm5kVhURN98Vz8_aETlU0JDbWdOsDcVsTWk_fPmyu-Bo3KQVB9X8o9EgySVl9CD9FiAAMQsRjOhe2ACzqqiaEOraTZPtA53R3LdeHRC3S0no1Ux-_4T5hisPlSRXrJ5OFpzQKizMEQ8_Hnw3QAB1KRgdBKYd34SlQWHF3bDuk_5m1nWYusIJ92GNxPuO1ic6AZKpWgZEC3b4-qwvJmhQfBB79yNvxMLyvav1k2rCUzEy2-tA5DSyKTwOuZiNNx9anpabQxiA7jeXglk4q8DGJ8kLMoicG3XiSswB_a7u2cNSkbSqOzV65_th71jVfRpLpXRqFuq-H0qmAgA8iweSzd-YsOpVxsGgOOQXJORYfDRwPpk44RuQbGYzqcVjfEc8R2-NkndJb3lgA1lcUkGgrBTcb-j1Xv-wQ0wjnJ3zBbvM4lNgEc4Oj6aZD715spC7b_FB7DYQNuUzXpDlDqqH8uvT-Vt-z_UDn9qse5dXJBk4p5N4QYkHDt9JYyNplUlufQlHzJTuj_fZwBD_-hRdcmrZaifjHU4hagCU8",
@@ -116,13 +119,28 @@ export const testArweaveWallet: JWKInterface = {
   qi: "Fthoo6f2f_oaLSu3jtqXqpQpc2H1w1Ns0XxtyD6fi_wW2r3toXaD6Mz0B3eoz-pH6yCmqbquGO3Vt46U6QHAz44oAXKadpV11QfZdjxrc6jqQ-4wUlqvkaOZrCidKL3t7iYqS6x3Ob1vk4MeaOX62r0FgGJ7TLAJeH1csmH9tFbgMt0Q3hgNf6vMZZ0R1nuRS-vjEqW-SbjH2GDfBTiRjP-LjnA-AvZA-aAJvl8odD0RuY8c66krzd1gS8svN4Nhxrgcdc-LB2bVCP0TiuJtP56XaqHZgxk7pmQivCk7SFjOaiISmAksXqk82GNZKoQQnKHyXU9b-YbZKRYD1SUaCw",
 }; // cspell:disable
 
+export const testArweaveAddress = "-kYy3_LcYeKhtqNNXDN6xTQ7hW8S5EV0jgq_6j8a830";
+
+/** ETH Seed Phrase Test Fixture */
 export const testEthereumWallet = HDNodeWallet.fromPhrase(
   "flame fitness cube rug clown horn ridge indoor cement couple announce weekend"
 );
 
+export const testEthereumAddress = "0x1dB1187aDfa0E1d2f671eD64EBF86c295695FEe9";
+
+/** SOL Secret Key Test Fixture */
+export const testSolanaWallet = [
+  254, 167, 105, 63, 191, 13, 20, 221, 23, 145, 17, 51, 48, 59, 26, 17, 101,
+  205, 221, 204, 165, 4, 208, 75, 155, 124, 120, 79, 215, 79, 206, 222, 155, 93,
+  166, 59, 29, 40, 138, 143, 230, 143, 118, 121, 40, 170, 168, 72, 214, 180,
+  233, 48, 222, 82, 102, 113, 1, 241, 34, 199, 119, 204, 198, 40,
+];
+
+export const testSolanaAddress = "BTV1zY7njS5an91v9nphCK48d2vnMuecEgHLYiP25ycj";
+
 export const paymentDatabase = new PostgresDatabase();
 export const dbTestHelper = new DbTestHelper(paymentDatabase);
-export const coinGeckoAxios = createAxiosInstance({
+export const coinGeckoAxios = createRetryHttpClient({
   config: { validateStatus: () => true },
 });
 
@@ -139,16 +157,20 @@ export const pricingService = new TurboPricingService({
   tokenToFiatOracle,
   bytesToWinstonOracle,
 });
-export const axios = axiosPackage.create({
-  baseURL: localTestUrl,
-  validateStatus: () => true,
+export const axios = new RetryHttpClient({
+  config: {
+    baseURL: localTestUrl,
+    validateStatus: () => true,
+  },
+  maxTries: 1,
 });
 export const emailProvider = new MandrillEmailProvider("test");
+export const x402Service = new CompositeX402Service();
 
 const gatewaySettings = { paymentTxPollingWaitTimeMs: 0 };
 export const gatewayMap: GatewayMap = {
   arweave: new ArweaveGateway({
-    axiosInstance: axios,
+    httpClient: axios,
     ...gatewaySettings,
   }),
   ethereum: new EthereumGateway(gatewaySettings),
@@ -162,6 +184,10 @@ export const gatewayMap: GatewayMap = {
     ...gatewaySettings,
     jwk: testArweaveWallet,
   }),
+  "base-ario": new BaseARIOGateway({ ...gatewaySettings }),
+  "base-usdc": new UsdcGateway({ ...gatewaySettings, network: "base" }),
+  "polygon-usdc": new UsdcGateway({ ...gatewaySettings, network: "polygon" }),
+  usdc: new UsdcGateway({ ...gatewaySettings, network: "ethereum" }),
 };
 
 export const testAddress = "-kYy3_LcYeKhtqNNXDN6xTQ7hW8S5EV0jgq_6j8a830"; // cspell:disable-line

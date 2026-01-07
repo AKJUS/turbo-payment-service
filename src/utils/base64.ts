@@ -18,7 +18,7 @@ import { PublicKey } from "@solana/web3.js";
 import { createHash } from "crypto";
 
 import { UserAddressType, userAddressTypes } from "../database/dbTypes";
-import { Base64URLString, PublicArweaveAddress } from "../types";
+import { Base64URLString, PublicArweaveAddress, TokenType } from "../types";
 
 export function ownerToAddress(owner: Base64URLString): PublicArweaveAddress {
   return sha256B64Url(fromB64Url(owner));
@@ -44,7 +44,7 @@ export function toB64Url(buffer: Buffer): Base64URLString {
 }
 
 export function sha256B64Url(input: Buffer): Base64URLString {
-  return toB64Url(createHash("sha256").update(input).digest());
+  return toB64Url(createHash("sha256").update(new Uint8Array(input)).digest());
 }
 
 // check if it is a valid arweave base64url for a wallet public address, transaction id or smartweave contract
@@ -61,14 +61,9 @@ export function isValidSolanaAddress(address: string) {
   }
 }
 
-export function isValidEthAddress(address: string) {
+export function isValidECDSAAddress(address: string) {
   const ethAddressRegex = new RegExp("^0x[a-fA-F0-9]{40}$");
   return ethAddressRegex.test(address);
-}
-
-export function isValidMaticAddress(address: string) {
-  const maticAddressRegex = new RegExp("^0x[a-fA-F0-9]{40}$");
-  return maticAddressRegex.test(address);
 }
 
 export function isValidKyveAddress(address: string) {
@@ -89,19 +84,22 @@ export function isValidUserAddress(
       return isValidSolanaAddress(address);
     case "ethereum":
     case "base-eth":
-      return isValidEthAddress(address);
-    case "kyve":
-      return isValidKyveAddress(address);
     case "matic":
     case "pol":
-      return isValidMaticAddress(address);
+    case "usdc":
+    case "base-usdc":
+    case "base-ario":
+    case "polygon-usdc":
+      return isValidECDSAAddress(address);
+    case "kyve":
+      return isValidKyveAddress(address);
   }
 }
 
-export function isAnyValidUserAddress(address: string): boolean {
+export function isAnyValidUserAddress(address: string): TokenType | false {
   for (const type of userAddressTypes) {
     if (isValidUserAddress(address, type)) {
-      return true;
+      return type;
     }
   }
   return false;

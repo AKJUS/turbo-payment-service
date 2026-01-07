@@ -835,8 +835,8 @@ paths:
               properties:
                 tx_id:
                   type: string
+                  required: true
                   description: The transaction ID of the pending payment transaction
-
       parameters:
         - name: token
           in: path
@@ -1008,6 +1008,144 @@ paths:
               schema:
                 type: string
                 default: "Internal server error"
+
+  /x402/top-up:
+    get:
+      tags:
+        - Payments
+      summary: X402 Payment Protocol Top Up
+      description: Top-up credits using the X402 Payment Protocol. If no payment is provided, returns payment requirements.
+
+      parameters:
+        - name: x-payment
+          in: header
+          required: false
+          schema:
+            type: string
+            description: Base64-encoded X402 payment payload. If not provided, returns payment requirements.
+
+        - name: type
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: ["bytes", "credits"]
+            description: Type of purchase - either "bytes" for storage or "credits" for Arweave credits
+
+        - name: qty
+          in: query
+          required: true
+          schema:
+            type: number
+            minimum: 1
+            description: Quantity to purchase (bytes or credits)
+
+      responses:
+        "200":
+          description: Payment processed successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  walletAddress:
+                    type: string
+                    description: The wallet address that was topped up
+                    example: "0x3bbfe640b49eCb09F8e7cEDB36EA8C4d89198cB6"
+                  balance:
+                    type: string
+                    description: New total balance in winston credits
+                    example: "5000000000000"
+                  creditedWinc:
+                    type: string
+                    description: Winston credits that were added
+                    example: "1000000000000"
+                  x402SettlementResponse:
+                    type: object
+                    properties:
+                      transaction:
+                        type: string
+                        description: Settlement transaction hash
+                        example: "0x123456789abcdef..."
+                      network:
+                        type: string
+                        description: Network where the payment was settled
+                        example: "base"
+                      payTo:
+                        type: string
+                        description: Address that received the payment
+                        example: "0x9B13eb5096264B12532b8C648Eba4A662b4078ce"
+
+        "402":
+          description: Payment Required - returns X402 payment requirements
+          headers:
+            www-authenticate:
+              schema:
+                type: string
+                description: X402 payment requirements in base64-encoded format
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  scheme:
+                    type: string
+                    example: "exact"
+                  description:
+                    type: string
+                    example: "Purchase 1.5 credits"
+                  network:
+                    type: string
+                    example: "base"
+                  maxAmountRequired:
+                    type: string
+                    description: Maximum USDC amount required in atomic units
+                    example: "1000000"
+                  payTo:
+                    type: string
+                    description: Payment recipient address
+                    example: "0x9B13eb5096264B12532b8C648Eba4A662b4078ce"
+                  asset:
+                    type: string
+                    description: Token contract address (USDC)
+                    example: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+                  resource:
+                    type: string
+                    description: Resource URL for this payment
+                    example: "https://turbo.ardrive.io/x402/top-up?type=credits&qty=1.5"
+                  mimeType:
+                    type: string
+                    example: "application/json"
+                  maxTimeoutSeconds:
+                    type: number
+                    example: 300
+                  extra:
+                    type: object
+                    description: Additional EIP-712 parameters for the payment
+
+        "400":
+          description: Bad Request
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: "Invalid quantity parameter"
+
+        "403":
+          description: Forbidden
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: "Invalid signature or missing required headers"
+
+        "503":
+          description: Service Unavailable
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: "Payment settlement failed"
 
   /info:
     get:

@@ -31,6 +31,7 @@ import {
   CreateChargebackReceiptParams,
   CreateDelegatedPaymentApprovalParams,
   CreateNewCreditedTransactionParams,
+  CreateNewX402CreditedTransactionParams,
   CreatePaymentReceiptParams,
   CreatePendingTransactionParams,
   CreateTopUpQuoteParams,
@@ -85,6 +86,15 @@ export interface Database {
   createBypassedPaymentReceipts(
     paymentReceipts: CreateBypassedPaymentReceiptParams[]
   ): Promise<UnredeemedGift[]>;
+
+  /**
+   * Creates a credited transaction AND payment receipt atomically for x402 payments.
+   * This ensures promo codes are properly tracked and cannot be reused.
+   * Uses the blockchain transactionId as top_up_quote_id to link both records.
+   */
+  createNewX402CreditedTransaction(
+    params: CreateNewX402CreditedTransactionParams
+  ): Promise<void>;
 
   getPaymentReceipt: (
     paymentReceiptId: PaymentReceiptId

@@ -24,7 +24,7 @@ import {
 } from "../database/dbTypes";
 import globalLogger from "../logger";
 import { baseAmountToTokenAmount, tokenExponentMap } from "../pricing/pricing";
-import { winstonToCredits } from "../types";
+import { TokenType, winstonToCredits } from "../types";
 import { zeroDecimalCurrencyTypes } from "../types/supportedCurrencies";
 
 export const slackChannels = {
@@ -79,6 +79,12 @@ export const sendSlackMessage = async ({
   }
 };
 
+const csvOptOutDustTokenTypes =
+  process.env.SLACK_DUST_PAYMENT_TOKEN_TYPE_OPT_OUTS || "kyve,solana";
+const optOutDustTokenTypes: TokenType[] = csvOptOutDustTokenTypes.split(
+  ","
+) as TokenType[];
+
 export const sendCryptoFundSlackMessage = async ({
   destinationAddress,
   transactionId,
@@ -86,6 +92,7 @@ export const sendCryptoFundSlackMessage = async ({
   tokenType,
   winstonCreditAmount,
   usdEquivalent,
+  referer,
 }: (PendingPaymentTransaction | CreateNewCreditedTransactionParams) & {
   usdEquivalent: number;
 }) => {
@@ -98,7 +105,7 @@ export const sendCryptoFundSlackMessage = async ({
     "arweave"
   ).toFixed(12);
 
-  if (usdEquivalent < 5 && tokenType === "kyve") {
+  if (usdEquivalent < 5 && optOutDustTokenTypes.includes(tokenType)) {
     // Don't send slack messages for kyve payments under $5
     globalLogger.info("Skipping slack message for kyve payment under $5", {
       usdEquivalent,
@@ -116,11 +123,12 @@ export const sendCryptoFundSlackMessage = async ({
   return sendSlackMessage({
     channel: slackChannels.topUp,
     message: `New crypto payment credited:\`\`\`
-Tokens: ${tokens} ${tokenType}
+Tokens: ${tokens} ${tokenType === "matic" ? "polygon" : tokenType}
 Credits: ${credits}
 USD Equivalent: ${usdEquivalent === 0 ? "less than $0.01" : `$${usdEquivalent}`}
 Address: ${destinationAddress}
-TxID: ${transactionId}\`\`\``,
+TxID: ${transactionId}
+${referer ? `Referrer: ${referer}` : ""}\`\`\``,
   });
 };
 
@@ -135,6 +143,7 @@ export const sendArNSBuySlackMessage = async ({
   owner,
   type,
   years,
+  referer,
 }: ArNSPurchase & { promoCodes: string[] }) => {
   if (isDevEnv) {
     // Don't send slack messages in dev env
@@ -162,6 +171,9 @@ export const sendArNSBuySlackMessage = async ({
     message += `- Price: ${credits} Turbo credits ($${usd} USD or ${mARIOQty.toARIO()} $ARIO)\n`;
   }
   message += `- Owner: ${owner}\n`;
+  if (referer) {
+    message += `- Referrer: ${referer}\n`;
+  }
 
   return sendSlackMessage({
     channel: slackChannels.arnsBuys,

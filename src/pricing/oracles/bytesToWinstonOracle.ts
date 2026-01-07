@@ -18,14 +18,14 @@ import {
   CacheParams,
   ReadThroughPromiseCache,
 } from "@ardrive/ardrive-promise-cache";
-import { AxiosInstance } from "axios";
 import BigNumber from "bignumber.js";
 
-import {
-  CreateAxiosInstanceParams,
-  createAxiosInstance,
-} from "../../axiosClient";
 import { msPerMinute } from "../../constants";
+import {
+  RetryHttpClient,
+  RetryHttpClientParams,
+  createRetryHttpClient,
+} from "../../httpClient";
 import globalLogger from "../../logger";
 import { ByteCount, Winston } from "../../types";
 
@@ -34,10 +34,10 @@ export interface BytesToWinstonOracle {
 }
 
 export class ArweaveBytesToWinstonOracle implements BytesToWinstonOracle {
-  private readonly axiosInstance: AxiosInstance;
+  private readonly httpClient: RetryHttpClient;
 
-  constructor(axiosInstanceParams?: CreateAxiosInstanceParams) {
-    this.axiosInstance = createAxiosInstance(axiosInstanceParams ?? {});
+  constructor(httpClientParams?: RetryHttpClientParams) {
+    this.httpClient = createRetryHttpClient(httpClientParams ?? {});
   }
 
   async getWinstonForBytes(bytes: ByteCount): Promise<Winston> {
@@ -45,7 +45,8 @@ export class ArweaveBytesToWinstonOracle implements BytesToWinstonOracle {
 
     globalLogger.debug(`Getting AR price URL: ${url}`);
     try {
-      const response = await this.axiosInstance.get(url);
+      const response = await this.httpClient.get(url);
+
       if (typeof response.data === "number") {
         return new Winston(BigNumber(response.data));
       } else {

@@ -18,7 +18,7 @@ import { expect } from "chai";
 import { stub } from "sinon";
 
 import { expectedTokenPrices } from "../../../tests/helpers/stubs";
-import { createAxiosInstance } from "../../axiosClient";
+import { createRetryHttpClient } from "../../httpClient";
 import { supportedFiatPaymentCurrencyTypes } from "../../types/supportedCurrencies";
 import {
   CoingeckoTokenToFiatOracle,
@@ -26,14 +26,14 @@ import {
 } from "./tokenToFiatOracle";
 
 describe("CoingeckoTokenToFiatOracle", () => {
-  const axios = createAxiosInstance({});
-  const oracle = new CoingeckoTokenToFiatOracle(axios);
+  const httpClient = createRetryHttpClient({});
+  const oracle = new CoingeckoTokenToFiatOracle(httpClient);
 
   describe("getFiatPricesForOneToken", () => {
     it("should return an object for the AR price with each supported fiat currency", async () => {
-      stub(axios, "get").resolves({
+      stub(httpClient, "get").resolves({
         data: expectedTokenPrices,
-      });
+      } as any);
 
       const arPrices = await oracle.getFiatPricesForOneToken();
       expect(arPrices).to.deep.equal(expectedTokenPrices);
@@ -42,16 +42,16 @@ describe("CoingeckoTokenToFiatOracle", () => {
 });
 
 describe("ReadThroughTokenToFiatOracle", () => {
-  const axios = createAxiosInstance({});
-  const oracle = new CoingeckoTokenToFiatOracle(axios);
+  const httpClient = createRetryHttpClient({});
+  const oracle = new CoingeckoTokenToFiatOracle(httpClient);
 
   const readThroughOracle = new ReadThroughTokenToFiatOracle({ oracle });
 
   describe("getFiatPriceForOneAR", () => {
     it("should return the AR price for each supported fiat currency", async () => {
-      stub(axios, "get").resolves({
+      stub(httpClient, "get").resolves({
         data: expectedTokenPrices,
-      });
+      } as any);
 
       for (const curr of supportedFiatPaymentCurrencyTypes) {
         const arPrice = await readThroughOracle.getFiatPriceForOneAR(curr);

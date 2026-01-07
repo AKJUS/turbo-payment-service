@@ -41,6 +41,7 @@ import { revokeApprovals } from "./routes/revokeApprovals";
 import { stripeRoute } from "./routes/stripe/stripeRoute";
 import { swaggerDocs, swaggerDocsJSON } from "./routes/swagger";
 import { topUp } from "./routes/topUp";
+import { x402TopUpHandler } from "./routes/x402TopUp";
 import { KoaContext } from "./server";
 
 const metricsRegistry = promClient.register;
@@ -76,6 +77,9 @@ router.get(
   verifySignature,
   topUp
 );
+
+// X402 payment protocol endpoint
+router.get("/x402/top-up", x402TopUpHandler);
 
 router.get(
   "/v1/arns/quote/:method/:address/:currency/:intent/:name",

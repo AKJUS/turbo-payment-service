@@ -89,7 +89,7 @@ export class PaymentAmountTooLarge extends PaymentValidationError {
   }
 }
 
-export abstract class PromoCodeError extends BaseError {}
+export abstract class PromoCodeError extends BadRequest {}
 
 export class UserIneligibleForPromoCode extends PromoCodeError {
   constructor(userAddress: UserAddress, promoCode: string) {

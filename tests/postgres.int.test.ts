@@ -95,6 +95,8 @@ describe("PostgresDatabase class", () => {
         paymentProvider: "stripe",
         topUpQuoteId: "Unique Identifier",
         winstonCreditAmount: new Winston(500),
+        giftMessage: "test message",
+        referer: "test referer",
       });
     });
 
@@ -115,6 +117,7 @@ describe("PostgresDatabase class", () => {
         quote_expiration_date,
         top_up_quote_id,
         winston_credit_amount,
+        referer,
       } = topUpQuote[0];
 
       expect(payment_amount).to.equal("100");
@@ -129,6 +132,7 @@ describe("PostgresDatabase class", () => {
       );
       expect(top_up_quote_id).to.equal("Unique Identifier");
       expect(winston_credit_amount).to.equal("500");
+      expect(referer).to.equal("test referer");
     });
 
     it("creates the expected payment adjustment in the database", async () => {
@@ -252,6 +256,7 @@ describe("PostgresDatabase class", () => {
         payment_receipt_id,
         top_up_quote_id,
         winston_credit_amount,
+        referer,
       } = paymentReceipt[0];
 
       expect(payment_amount).to.equal("10101");
@@ -263,6 +268,7 @@ describe("PostgresDatabase class", () => {
       expect(payment_receipt_id).to.equal("Unique Identifier");
       expect(top_up_quote_id).to.equal(newUserTopUpId);
       expect(winston_credit_amount).to.equal("60000");
+      expect(referer).to.equal("test referer");
     });
 
     it("creates the expected new user when an existing user address cannot be found", async () => {
@@ -2307,6 +2313,7 @@ describe("PostgresDatabase class", () => {
           intent: "Buy-Name",
           years: 1,
           paidBy: [],
+          referer: "test referer",
         });
 
         const pendingArNSPurchases = await dbTestHelper
@@ -2325,6 +2332,8 @@ describe("PostgresDatabase class", () => {
         expect(pendingArNSPurchases[0].winc_qty).to.equal("500");
         expect(pendingArNSPurchases[0].process_id).to.equal(stubTxId1);
         expect(pendingArNSPurchases[0].years).to.equal(1);
+        expect(pendingArNSPurchases[0].intent).to.equal("Buy-Name");
+        expect(pendingArNSPurchases[0].referer).to.equal("test referer");
 
         const user = await db.getUser(owner);
         expect(user.winstonCreditBalance.toString()).to.equal("500");

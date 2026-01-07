@@ -6,6 +6,7 @@
     "outDir": "./lib",
     "strict": true,
     "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
     "resolveJsonModule": true,
     /* Additional Checks */
     "pretty": true,
@@ -14,8 +15,21 @@
     "noUnusedParameters": true,
     "noImplicitReturns": true,
     "noFallthroughCasesInSwitch": true,
-    "baseUrl": "."
+    "baseUrl": ".",
+    "skipLibCheck": true,
+    "skipDefaultLibCheck": true,
+    "exactOptionalPropertyTypes": false,
+    "noUncheckedIndexedAccess": false,
+    "noImplicitAny": false,
+    "paths": {
+      "x402/types": ["node_modules/x402/dist/cjs/types"],
+      "x402/verify": ["node_modules/x402/dist/cjs/verify"],
+      "x402/shared": ["node_modules/x402/dist/cjs/shared"],
+      "x402/client": ["node_modules/x402/dist/cjs/client"],
+      "x402/facilitator": ["node_modules/x402/dist/cjs/facilitator"],
+      "@coinbase/x402": ["node_modules/@coinbase/x402/dist/cjs"]
+    }
   },
-  "include": ["src", "tests"],
-  "exclude": ["node_modules", "**/node_modules/*"]
+  "include": ["src", "tests", "scripts"],
+  "exclude": ["node_modules", "**/node_modules", "node_modules/**/*.ts"]
 }

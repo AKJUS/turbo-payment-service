@@ -78,6 +78,7 @@ export type WincForCryptoPaymentResponse = {
   finalPrice: FinalPrice;
   actualPaymentAmount: Winston;
   inclusiveAdjustments: PaymentAdjustment[];
+  usdEquivalent: number;
   // adjustments: PaymentAdjustment[];
 };
 
@@ -629,7 +630,7 @@ export class TurboPricingService implements PricingService {
     paymentAmountAfterAdjustments: PaymentAmount;
     adjustments: PaymentAdjustment[];
   }> {
-    const adjustments = [];
+    const adjustments: PaymentAdjustment[] = [];
     let paymentAmountAfterAdjustments = paymentAmount;
 
     for (const catalog of adjustmentCatalogs) {
@@ -725,13 +726,18 @@ export class TurboPricingService implements PricingService {
 
   private tokensWithoutFees = process.env.TOKENS_WITHOUT_FEES
     ? process.env.TOKENS_WITHOUT_FEES.split(",")
-    : ["ario"];
+    : ["ario", "base-ario"];
 
   public async getWCForCryptoPayment({
     amount,
     token,
     feeMode = "default",
   }: WincForCryptoPaymentParams): Promise<WincForCryptoPaymentResponse> {
+    const usdEquivalent = await this.getUsdPriceForCryptoAmount({
+      amount: amount.toString(),
+      token: token,
+    });
+
     if (
       this.tokensWithoutFees.includes(token) &&
       // For ArNS Stripe Purchases -- don't override the feeMode
@@ -882,6 +888,7 @@ export class TurboPricingService implements PricingService {
       finalPrice,
       actualPaymentAmount: amount,
       inclusiveAdjustments: inclusiveAdjustments,
+      usdEquivalent,
     };
   }
 
@@ -896,7 +903,7 @@ export class TurboPricingService implements PricingService {
       await this.tokenToFiatOracle.getUsdPriceForOneToken(token);
     const tokenAmount = baseAmountToTokenAmount(baseTokenAmount, token);
     const usdPriceForTokens = tokenAmount.times(usdPriceForOneToken);
-    return +usdPriceForTokens.toFixed(2);
+    return +usdPriceForTokens.toFixed(6);
   }
 
   public async getFiatPriceForCryptoAmount({
@@ -983,13 +990,18 @@ const lamportExponent = 9;
 const winstonExponent = 12;
 const weiExponent = 18;
 const mARIOExponent = 6;
+const usdcExponent = 6;
 
-export const tokenExponentMap = {
+export const tokenExponentMap: Record<TokenType, number> = {
   arweave: winstonExponent,
   solana: lamportExponent,
   ed25519: lamportExponent,
   kyve: ukyveExponent,
   ethereum: weiExponent,
+  "base-ario": mARIOExponent,
+  "base-usdc": usdcExponent,
+  usdc: usdcExponent,
+  "polygon-usdc": usdcExponent,
   matic: weiExponent,
   pol: weiExponent,
   "base-eth": weiExponent,

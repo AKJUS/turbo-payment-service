@@ -98,6 +98,8 @@ export function topUpQuoteDBMap({
   destination_address,
   destination_address_type,
   winston_credit_amount,
+  gift_message,
+  referer,
 }: TopUpQuoteDBResult): TopUpQuote {
   return {
     paymentAmount: +payment_amount,
@@ -110,6 +112,8 @@ export function topUpQuoteDBMap({
     destinationAddress: destination_address,
     destinationAddressType: destination_address_type as DestinationAddressType,
     winstonCreditAmount: new Winston(winston_credit_amount),
+    giftMessage: gift_message,
+    referer: referer,
   };
 }
 
@@ -225,9 +229,12 @@ export function pendingPaymentTransactionDBMap(
     tokenType: dbResult.token_type as TokenType,
     destinationAddress: dbResult.destination_address,
     destinationAddressType:
-      dbResult.destination_address_type as DestinationAddressType,
+      dbResult.destination_address_type as UserAddressType,
     createdDate: dbResult.created_date,
     winstonCreditAmount: W(dbResult.winston_credit_amount),
+    referer: dbResult.referer ?? undefined,
+    transactionSenderAddress: dbResult.transaction_sender_address,
+    usdEquivalent: dbResult.usd_equivalent,
   };
 }
 
@@ -293,6 +300,7 @@ export function arnsPurchaseReceiptDBMap(
     createdDate: dbResult.created_date ?? undefined,
     usdArRate: dbResult.usd_ar_rate,
     usdArioRate: dbResult.usd_ario_rate,
+    referer: dbResult.referer ?? undefined,
 
     quoteCreationDate: dbResult.quote_creation_date ?? undefined,
     quoteExpirationDate: dbResult.quote_expiration_date ?? undefined,
@@ -383,6 +391,7 @@ export function arnsPurchaseQuoteDBMap(
     currencyType: dbResult.currency_type,
     paymentProvider: dbResult.payment_provider,
     excessWincAmount: W(dbResult.excess_winc),
+    referer: dbResult.referer ?? undefined,
   };
 }
 
@@ -405,6 +414,7 @@ export function arnsPurchaseQuoteDBInsertFromParams({
   type,
   years,
   excessWincAmount,
+  referer,
 }: ArNSPurchaseQuoteParams): ArNSPurchaseQuoteDBInsert {
   return {
     currency_type: currencyType,
@@ -425,5 +435,6 @@ export function arnsPurchaseQuoteDBInsertFromParams({
     type,
     years,
     excess_winc: excessWincAmount.toString(),
+    referer: referer ?? undefined,
   };
 }

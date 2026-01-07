@@ -16,17 +16,9 @@
  */
 import { Architecture } from "../architecture";
 import { PostgresDatabase } from "../database/postgres";
-import {
-  ArweaveGateway,
-  EthereumGateway,
-  KyveGateway,
-  MaticGateway,
-  SolanaGateway,
-} from "../gateway";
-import { ARIOGateway } from "../gateway/ario";
-import { BaseEthGateway } from "../gateway/base-eth";
 import globalLogger from "../logger";
 import { TurboPricingService } from "../pricing/pricing";
+import { defaultGateways } from "../server";
 import { sendCryptoFundSlackMessage } from "../utils/slack";
 
 export type CreditPendingTxParams = Partial<
@@ -42,23 +34,11 @@ export async function creditPendingTransactionsHandler({
   paymentDatabase = new PostgresDatabase(),
   pricingService = new TurboPricingService(),
   logger = globalLogger.child({ job: "credit-pending-transactions-job" }),
-  gatewayMap = {
-    arweave: new ArweaveGateway(),
-    ario: new ARIOGateway({
-      logger,
-      jwk:
-        process.env.ARIO_SIGNING_JWK !== undefined
-          ? JSON.parse(process.env.ARIO_SIGNING_JWK)
-          : undefined,
-    }),
-    ethereum: new EthereumGateway(),
-    solana: new SolanaGateway(),
-    ed25519: new SolanaGateway(),
-    kyve: new KyveGateway(),
-    matic: new MaticGateway(),
-    pol: new MaticGateway(),
-    "base-eth": new BaseEthGateway(),
-  },
+  gatewayMap = defaultGateways(
+    process.env.ARIO_SIGNING_JWK !== undefined
+      ? JSON.parse(process.env.ARIO_SIGNING_JWK)
+      : undefined
+  ),
 }: CreditPendingTxParams = {}) {
   logger.debug("Starting credit pending transactions job");
 

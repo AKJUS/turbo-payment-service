@@ -14,11 +14,10 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
-import { AxiosInstance } from "axios";
 import BigNumber from "bignumber.js";
 
-import { createAxiosInstance } from "../axiosClient";
 import { gatewayUrls } from "../constants";
+import { RetryHttpClient, createRetryHttpClient } from "../httpClient";
 import logger from "../logger";
 import { TransactionId } from "../types";
 import {
@@ -26,6 +25,7 @@ import {
   GatewayParams,
   TransactionInfo,
   TransactionStatus,
+  turboCreditDestinationAddressGqlTagName,
 } from "./gateway";
 
 export type ArweaveTransactionResponse = {
@@ -41,15 +41,15 @@ export interface ArweaveTransactionStatusResponse {
 }
 
 type ArweaveGatewayParams = GatewayParams & {
-  axiosInstance?: AxiosInstance;
+  httpClient?: RetryHttpClient;
 };
 
 export class ArweaveGateway extends Gateway {
   public endpoint: URL;
-  private axiosInstance: AxiosInstance;
+  private httpClient: RetryHttpClient;
   constructor({
     endpoint = gatewayUrls.arweave,
-    axiosInstance = createAxiosInstance({}),
+    httpClient = createRetryHttpClient({}),
     pendingTxMaxAttempts,
     paymentTxPollingWaitTimeMs,
     minConfirmations = +(process.env.ARWEAVE_MIN_CONFIRMATIONS || 18),
@@ -60,7 +60,7 @@ export class ArweaveGateway extends Gateway {
       minConfirmations,
     });
     this.endpoint = endpoint;
-    this.axiosInstance = axiosInstance;
+    this.httpClient = httpClient;
   }
 
   public async getTransactionStatus(
@@ -68,9 +68,8 @@ export class ArweaveGateway extends Gateway {
   ): Promise<TransactionStatus> {
     logger.debug("Getting transaction status...", { transactionId });
     const statusResponse =
-      await this.axiosInstance.get<ArweaveTransactionStatusResponse>(
-        `${this.endpoint}tx/${transactionId}/status`,
-        { validateStatus: () => true }
+      await this.httpClient.get<ArweaveTransactionStatusResponse>(
+        `${this.endpoint}tx/${transactionId}/status`
       );
 
     if (statusResponse.status === 404) {
@@ -112,11 +111,15 @@ export class ArweaveGateway extends Gateway {
         quantity {
           winston
         }
+        tags {
+          name
+          value
+        }
       }
     }
   `;
 
-    const response = await this.axiosInstance.post(`${this.endpoint}graphql`, {
+    const response = await this.httpClient.post(`${this.endpoint}graphql`, {
       query: gqlQuery,
     });
 
@@ -125,10 +128,27 @@ export class ArweaveGateway extends Gateway {
     if (!transaction) {
       return undefined;
     }
+
+    const turboCreditDestinationAddressTag = transaction.tags.find(
+      (tag: { name: string; value: string }) =>
+        tag.name === turboCreditDestinationAddressGqlTagName
+    );
+    const turboCreditDestinationAddress = turboCreditDestinationAddressTag
+      ? turboCreditDestinationAddressTag.value
+      : undefined;
+
+    if (turboCreditDestinationAddressTag) {
+      logger.info(
+        `Found ${turboCreditDestinationAddressGqlTagName} tag in Arweave Transaction: ${turboCreditDestinationAddress}`,
+        { transactionId }
+      );
+    }
+
     return {
       transactionSenderAddress: transaction.owner.address,
       transactionQuantity: BigNumber(transaction.quantity.winston),
       transactionRecipientAddress: transaction.recipient,
+      turboCreditDestinationAddress,
     };
   }
 }

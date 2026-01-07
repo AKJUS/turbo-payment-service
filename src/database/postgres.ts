@@ -63,6 +63,7 @@ import {
   CreateChargebackReceiptParams,
   CreateDelegatedPaymentApprovalParams,
   CreateNewCreditedTransactionParams,
+  CreateNewX402CreditedTransactionParams,
   CreatePaymentReceiptParams,
   CreatePendingTransactionParams,
   CreateTopUpQuoteParams,
@@ -192,6 +193,7 @@ export class PostgresDatabase implements Database {
       topUpQuoteId,
       winstonCreditAmount,
       giftMessage,
+      referer,
     } = topUpQuote;
 
     const topUpQuoteDbInsert: TopUpQuoteDBInsert = {
@@ -205,6 +207,7 @@ export class PostgresDatabase implements Database {
       top_up_quote_id: topUpQuoteId,
       winston_credit_amount: winstonCreditAmount.toString(),
       gift_message: giftMessage,
+      referer,
     };
 
     await this.writer.transaction(async (knexTransaction) => {
@@ -633,6 +636,101 @@ export class PostgresDatabase implements Database {
         }
       }
       return unredeemedGifts;
+    });
+  }
+
+  /**
+   * Creates a credited transaction AND payment receipt atomically for x402 payments.
+   * This ensures promo codes are properly tracked and cannot be reused.
+   * Uses the blockchain transactionId as top_up_quote_id to link both records.
+   */
+  public async createNewX402CreditedTransaction(
+    params: CreateNewX402CreditedTransactionParams
+  ): Promise<void> {
+    this.log.debug("Creating x402 credited transaction with receipt...", {
+      params,
+    });
+
+    const {
+      destinationAddress,
+      winstonCreditAmount,
+      adjustments,
+      destinationAddressType,
+      transactionId,
+      transactionQuantity,
+      tokenType,
+      referer,
+      paymentAmount,
+      quotedPaymentAmount,
+      currencyType,
+      usdEquivalent,
+    } = params;
+
+    await this.writer.transaction(async (knexTransaction) => {
+      // 1. Insert credited_payment_transaction
+      const creditedTransactionDbInsert: CreditedPaymentTransactionDBInsert = {
+        destination_address: destinationAddress,
+        winston_credit_amount: winstonCreditAmount.toString(),
+        destination_address_type: destinationAddressType,
+        transaction_id: transactionId,
+        transaction_quantity: transactionQuantity.toString(),
+        token_type: tokenType,
+        block_height: 0, // X402 payments are instant, no block confirmation needed
+        referer,
+        transaction_sender_address: destinationAddress, // For x402, sender is always the payer
+        usd_equivalent: usdEquivalent,
+      };
+
+      await knexTransaction<CreditedPaymentTransactionDBResult>(
+        tableNames.creditedPaymentTransaction
+      ).insert(creditedTransactionDbInsert);
+
+      // 2. Insert payment_adjustment records (with transactionId as top_up_quote_id)
+      await knexTransaction.batchInsert(
+        tableNames.paymentAdjustment,
+        adjustments.map(
+          ({ adjustmentAmount, catalogId, currencyType }, index) => {
+            const adjustmentDbInsert: PaymentAdjustmentDBInsert = {
+              adjusted_payment_amount: adjustmentAmount.toString(),
+              adjusted_currency_type: currencyType,
+              user_address: destinationAddress,
+              catalog_id: catalogId,
+              adjustment_index: index,
+              top_up_quote_id: transactionId,
+            };
+            return adjustmentDbInsert;
+          }
+        )
+      );
+
+      // 3. Insert payment_receipt (linking to adjustments via top_up_quote_id)
+      const paymentReceiptDbInsert: PaymentReceiptDBInsert = {
+        top_up_quote_id: transactionId,
+        payment_receipt_id: transactionId,
+        destination_address: destinationAddress,
+        destination_address_type: destinationAddressType,
+        payment_amount: paymentAmount.toString(),
+        quoted_payment_amount: quotedPaymentAmount.toString(),
+        currency_type: currencyType,
+        winston_credit_amount: winstonCreditAmount.toString(),
+        payment_provider: "x402",
+        quote_creation_date: new Date().toISOString(),
+        quote_expiration_date: new Date().toISOString(),
+      };
+
+      await knexTransaction<PaymentReceiptDBResult>(
+        tableNames.paymentReceipt
+      ).insert(paymentReceiptDbInsert);
+
+      // 4. Credit user balance
+      await this.creditOrCreateUser({
+        userAddress: destinationAddress,
+        userAddressType: destinationAddressType,
+        changeReason: "x402_payment",
+        changeId: transactionId,
+        winstonCreditAmount,
+        knexTransaction,
+      });
     });
   }
 
@@ -1271,6 +1369,9 @@ export class PostgresDatabase implements Database {
       transactionId,
       transactionQuantity,
       tokenType,
+      referer,
+      transactionSenderAddress,
+      usdEquivalent,
     } = params;
 
     await this.writer.transaction(async (knexTransaction) => {
@@ -1281,6 +1382,9 @@ export class PostgresDatabase implements Database {
         transaction_id: transactionId,
         transaction_quantity: transactionQuantity.toString(),
         token_type: tokenType,
+        referer: referer,
+        transaction_sender_address: transactionSenderAddress,
+        usd_equivalent: usdEquivalent,
       };
 
       await knexTransaction<PendingPaymentTransactionDBResult>(
@@ -1436,7 +1540,11 @@ export class PostgresDatabase implements Database {
   }: {
     userAddress: string;
     userAddressType: UserAddressType;
-    changeReason: "payment" | "gifted_payment" | "crypto_payment";
+    changeReason:
+      | "payment"
+      | "gifted_payment"
+      | "crypto_payment"
+      | "x402_payment";
     changeId: string;
     winstonCreditAmount: Winston;
     knexTransaction: KnexTransaction;
@@ -1510,6 +1618,9 @@ export class PostgresDatabase implements Database {
       transactionQuantity,
       tokenType,
       blockHeight,
+      referer,
+      transactionSenderAddress,
+      usdEquivalent,
     } = params;
 
     await this.writer.transaction(async (knexTransaction) => {
@@ -1521,6 +1632,9 @@ export class PostgresDatabase implements Database {
         transaction_quantity: transactionQuantity.toString(),
         token_type: tokenType,
         block_height: blockHeight,
+        referer,
+        transaction_sender_address: transactionSenderAddress,
+        usd_equivalent: usdEquivalent,
       };
 
       await knexTransaction<CreditedPaymentTransactionDBResult>(
@@ -1546,7 +1660,7 @@ export class PostgresDatabase implements Database {
 
       await this.creditOrCreateUser({
         userAddress: destinationAddress,
-        userAddressType: tokenType,
+        userAddressType: destinationAddressType,
         changeReason: "crypto_payment",
         changeId: transactionId,
         winstonCreditAmount,
@@ -1947,6 +2061,7 @@ export class PostgresDatabase implements Database {
     usdArRate,
     usdArioRate,
     paidBy,
+    referer,
   }: ArNSPurchaseParams): Promise<ArNSPurchase> {
     return this.writer.transaction(async (knexTransaction) => {
       const overflow_spend = await this.useBalanceAndApprovals({
@@ -1973,6 +2088,7 @@ export class PostgresDatabase implements Database {
         usd_ario_rate: usdArioRate,
         overflow_spend: JSON.stringify(overflow_spend),
         paid_by: paidBy.length > 0 ? paidBy.join(",") : undefined,
+        referer,
       };
       let receipt: ArNSPurchaseDBResult[];
       try {

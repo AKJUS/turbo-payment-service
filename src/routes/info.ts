@@ -17,15 +17,16 @@
 import { Next } from "koa";
 
 import { KoaContext } from "../server";
+import { TokenType } from "../types";
 
 // cspell:disable -- Turbo Dev env defaults
 const defaultArAddress = "8jNb-iG3a3XByFuZnZ_MWMQSZE0zvxPMaMMBNMYegY4";
 const defaultArioAddress = "NlQZT84j3RXav1Y9WRKZWd360D51os3PXH3aDDFTqjk";
 const defaultEthAddress = "0x9B13eb5096264B12532b8C648Eba4A662b4078ce";
-const defaultSolAddress = "Bg5HnSVtgHVXEGqJYWqxWad9Vrcgva9JrKw3XFSEGvaB";
+const defaultSolAddress = "HepiT2k93CFQaSB7i3ZNXhybZKn5MeWiv3UkLsaJKk4i";
 const defaultKyveAddress = "kyve18yazy0nuyvctmygxr7uhddwd5clxltmgtqgc8p"; // cspell:enable
 
-export const walletAddresses = {
+export const walletAddresses: Record<TokenType, string> = {
   arweave: process.env.ARWEAVE_ADDRESS ?? defaultArAddress,
   ario: process.env.ARIO_ADDRESS ?? defaultArioAddress,
   ethereum: process.env.ETHEREUM_ADDRESS ?? defaultEthAddress,
@@ -35,6 +36,10 @@ export const walletAddresses = {
   pol: process.env.MATIC_ADDRESS ?? defaultEthAddress,
   "base-eth": process.env.BASE_ETH_ADDRESS ?? defaultEthAddress,
   kyve: process.env.KYVE_ADDRESS ?? defaultKyveAddress,
+  "base-usdc": process.env.BASE_ETH_ADDRESS ?? defaultEthAddress,
+  "base-ario": process.env.BASE_ETH_ADDRESS ?? defaultEthAddress,
+  usdc: process.env.ETHEREUM_ADDRESS ?? defaultEthAddress,
+  "polygon-usdc": process.env.MATIC_ADDRESS ?? defaultEthAddress,
 } as const;
 
 export async function rootResponse(ctx: KoaContext, next: Next) {
